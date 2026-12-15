@@ -40,7 +40,7 @@ CAPABILITIES = {
     "schema_validation": False,
     "profiling": True,
     "aggregation_analyzers": True,
-    "bifurcation": True,
+    "bifurcation": False,  # report has no df_validated; split() unsupported
     "streaming": False,
 }
 

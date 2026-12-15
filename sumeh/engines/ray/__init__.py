@@ -17,7 +17,7 @@ CAPABILITIES = {
     "schema_validation": True,
     "profiling": True,
     "aggregation_analyzers": True,
-    "bifurcation": True,
+    "bifurcation": False,  # report has no df_validated; split() unsupported
     "streaming": True,  # Supports both batch and streaming
 }
 
