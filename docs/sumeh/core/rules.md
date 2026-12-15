@@ -48,7 +48,6 @@ restricts both `pass_rate` and the fail count to the filtered rows. Uniqueness
 is evaluated over the table (or the global filter), and then restricted by the
 rule filter.
 
-Notes: `is_legit` trims spaces on SQL engines. Ray Data does not implement the
-uniqueness rules.
+Notes: Ray Data does not implement the uniqueness rules.
 
 ::: sumeh.core.rules.rule_definition

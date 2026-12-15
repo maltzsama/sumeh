@@ -61,9 +61,7 @@ def _is_null(col: exp.Expression) -> exp.Expression:
     return exp.Is(this=col.copy(), expression=exp.Null())
 
 
-def _ignore_null(
-    cond: exp.Expression, *cols: exp.Expression
-) -> exp.Expression:
+def _ignore_null(cond: exp.Expression, *cols: exp.Expression) -> exp.Expression:
     """
     Null-ignoring wrapper shared by every value rule: a row whose ``cols`` hold
     a missing value passes (``col IS NULL OR cond``). Completeness is the job
@@ -315,13 +313,11 @@ class LegitAnalyzer(RowAnalyzer):
         if isinstance(field, list):
             field = field[0]
         col = _to_col(field)
-        # FIX: expression=exp.Null() — not kind=
         is_not_null = exp.Not(this=exp.Is(this=col, expression=exp.Null()))
+        # Any non-whitespace character (search semantics) makes the value legit.
         text = exp.Cast(this=col.copy(), to=exp.DataType.build("varchar"))
-        is_not_empty = exp.NEQ(
-            this=exp.Trim(this=text), expression=exp.Literal.string("")
-        )
-        cond: exp.Expression = exp.And(this=is_not_null, expression=is_not_empty)
+        has_content = exp.RegexpLike(this=text, expression=exp.Literal.string("\\S"))
+        cond: exp.Expression = exp.And(this=is_not_null, expression=has_content)
         return cond
 
 

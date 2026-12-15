@@ -623,7 +623,7 @@ class TestSemanticsSQL:
     def test_is_legit_fails_null_empty_and_whitespace(self):
         sql = " ".join(self._sql("is_legit", "duckdb").split())
         assert "NOT s IS NULL" in sql
-        assert "TRIM(CAST(s AS TEXT)) <> ''" in sql
+        assert "REGEXP_MATCHES(CAST(s AS TEXT), '\\S')" in sql
 
     def test_is_unique_ignores_null_keys_and_fails_all_duplicates(self):
         sql = " ".join(self._sql("is_unique", "duckdb", field="k").split())
