@@ -2,6 +2,45 @@
 
 <!-- version list -->
 
+## v3.3.1 (2026-12-15)
+
+### Bug Fixes
+
+- **dask**: Ignore missing values in value rules and count all duplicate rows
+  ([`7939c95`](https://github.com/maltzsama/sumeh/commit/7939c955656f5b5020136f6517c08ca646088e65))
+
+- **pandas**: Ignore missing values in value rules and use search regex
+  ([`1540ad3`](https://github.com/maltzsama/sumeh/commit/1540ad3aa833c796216b9bafb408e28266289f94))
+
+- **polars**: Ignore missing values in value rules and null-aware uniqueness
+  ([`9111fb5`](https://github.com/maltzsama/sumeh/commit/9111fb5f483ae44877dbff263e1b504819929c95))
+
+- **pyspark**: Ignore missing values in value rules and null-aware uniqueness
+  ([`acc8a1b`](https://github.com/maltzsama/sumeh/commit/acc8a1bff958ba934b0c5fc4efb02be04cadea69))
+
+- **pyspark**: Treat any whitespace-only value as not legit
+  ([`7573e26`](https://github.com/maltzsama/sumeh/commit/7573e26f5bee6fd63cb4983a582fa61418a3f437))
+
+- **ray**: Ignore missing values in value rules and use search regex
+  ([`479f022`](https://github.com/maltzsama/sumeh/commit/479f02208c98f1266d9dfa4c387ed2d223ba26a4))
+
+- **sql-core**: Align NULL, regex, uniqueness and filter semantics with other engines
+  ([`ad1183f`](https://github.com/maltzsama/sumeh/commit/ad1183f5f2ca71b852d32d3eb6b7c29a74ba4eaf))
+
+- **sql-core**: Treat any whitespace-only value as not legit
+  ([`6a53870`](https://github.com/maltzsama/sumeh/commit/6a53870deec765969aa63383a9c167ab156339b0))
+
+### Documentation
+
+- Document cross-engine rule semantics
+  ([`973d317`](https://github.com/maltzsama/sumeh/commit/973d31785e8a3b677bb089d47e232e6899194e68))
+
+### Testing
+
+- Add cross-engine conformance matrix
+  ([`dd498d1`](https://github.com/maltzsama/sumeh/commit/dd498d10ef61d7a842be0daae9d2d90745eea85c))
+
+
 ## v3.3.0 (2026-12-15)
 
 ### Bug Fixes
