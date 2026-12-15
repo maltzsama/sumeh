@@ -12,6 +12,17 @@ import pandas as pd
 
 from sumeh.core.rules.rule_definition import RuleDefinition
 
+def _fail_count(fail_mask, *columns):
+    """
+    Lazy count of failing rows under null-ignoring semantics: a row fails only
+    if it violates the rule AND none of ``columns`` is missing.
+    """
+    mask = fail_mask.fillna(False).astype(bool)
+    for column in columns:
+        mask = mask & column.notnull()
+    return mask.sum()
+
+
 # ============================================================================
 # COMPLETENESS
 # ============================================================================
@@ -38,44 +49,33 @@ class MultiFieldCompletenessAnalyzer:
 # ============================================================================
 
 
+def _uniqueness_fail_count(df: dd.DataFrame, fields: list, check_type: str):
+    """
+    Lazy count of rows failing a uniqueness rule: every occurrence of a
+    repeated key. is_unique / are_unique ignore NULL keys (SQL UNIQUE
+    semantics); is_primary_key / is_composite_key fail them.
+    Note: exact uniqueness in Dask triggers a shuffle.
+    """
+    keys = df[fields].dropna()
+    sizes = keys.groupby(fields).size()
+    duplicated_rows = sizes[sizes > 1].sum()
+    if check_type in ("is_primary_key", "is_composite_key"):
+        return df[fields].isnull().any(axis=1).sum() + duplicated_rows
+    return duplicated_rows
+
+
 class UniquenessAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        """
-        Returns count of duplicates.
-        Note: Exact uniqueness in Dask triggers a shuffle!
-        """
-        col = df[rule.field]
-        total = len(df)  # Lazy
-        # We assume exact uniqueness is required for Data Quality
-        unique = col.nunique()
-        return total - unique
+        """Returns the count of failing (duplicated) rows."""
+        return _uniqueness_fail_count(df, [rule.field], rule.check_type)
 
 
 class MultiFieldUniquenessAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        """Concatenates fields to check composite uniqueness."""
         fields = rule.field if isinstance(rule.field, list) else [rule.field]
-
-        # Dask string concatenation for composite key
-        # We handle non-string types by casting
-        def concat_row(row):
-            return "|".join(str(x) for x in row)
-
-        # map_partitions is more efficient than applying over the whole index
-        key_col = (
-            df[fields]
-            .astype(str)
-            .map_partitions(
-                lambda pdf: pdf.apply(lambda row: "|".join(row.values), axis=1),
-                meta=("key", "object"),
-            )
-        )
-
-        total = len(df)
-        unique = key_col.nunique()
-        return total - unique
+        return _uniqueness_fail_count(df, fields, rule.check_type)
 
 
 # ============================================================================
@@ -113,7 +113,7 @@ class ComparisonAnalyzer:
             # Fallback for unsupported checks to avoid crash during graph build
             return 0
 
-        return fail_mask.sum()
+        return _fail_count(fail_mask, col)
 
 
 class BetweenAnalyzer:
@@ -124,7 +124,7 @@ class BetweenAnalyzer:
 
         # Logic: Fail if (Value < Min) OR (Value > Max)
         fail_mask = (col < min_val) | (col > max_val)
-        return fail_mask.sum()
+        return _fail_count(fail_mask, col)
 
 
 class ColumnComparisonAnalyzer:
@@ -134,7 +134,7 @@ class ColumnComparisonAnalyzer:
         col2 = df[rule.value]  # rule.value holds the other column name
 
         fail_mask = col1 != col2
-        return fail_mask.sum()
+        return _fail_count(fail_mask, col1, col2)
 
 
 # ============================================================================
@@ -155,7 +155,7 @@ class MembershipAnalyzer:
         else:  # not_in
             fail_mask = col.isin(values)
 
-        return fail_mask.sum()
+        return _fail_count(fail_mask, col)
 
 
 # ============================================================================
@@ -166,10 +166,11 @@ class MembershipAnalyzer:
 class PatternAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col = df[rule.field].astype(str)
-        # na=False implies that NaN does NOT match the pattern, hence it is a failure
-        match_mask = col.str.match(rule.value, na=False)
-        return (~match_mask).sum()
+        raw = df[rule.field]
+        # Search semantics (re.search); non-strings match their text form and
+        # missing values pass (is_complete owns completeness).
+        match_mask = raw.astype(str).str.contains(rule.value, regex=True, na=False)
+        return _fail_count(~match_mask, raw)
 
 
 class LegitAnalyzer:
