@@ -4,7 +4,7 @@ Decouples the validation logic from the execution engine.
 Converts SQL result rows (tuples) into Sumeh ValidationResults.
 """
 
-from typing import List, Tuple, Any, Dict
+from typing import List, Tuple, Any, Dict, Optional
 
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.models.validation import (
@@ -14,6 +14,19 @@ from sumeh.core.models.validation import (
 )
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.registry import get_analyzer, get_constraint
+
+
+def _resolve_value(
+    raw_val: Any, is_row_level: bool, total_rows: int
+) -> Optional[float]:
+    """Convert a raw SQL value to float, applying NULL semantics."""
+    if raw_val is not None:
+        return float(raw_val)
+    if is_row_level:
+        # NULL pass rate: an empty table passes (matches pandas)
+        return 1.0 if total_rows == 0 else 0.0
+    # Keep NULL aggregates distinguishable; the constraint fails them
+    return None
 
 
 def validate_results(
@@ -50,11 +63,11 @@ def validate_results(
         metadata: Dict[str, Any] = {}
 
         try:
-            val_float = float(raw_val) if raw_val is not None else 0.0
+            is_row_level = rule.check_type.startswith(("is_", "has_pattern", "not_"))
+            val_float = _resolve_value(raw_val, is_row_level, total_rows)
 
-            # Heuristic: If it's a row-level check, infer fail count
-            if rule.check_type.startswith(("is_", "has_pattern", "not_")):
-                fail_count = int(total_rows * (1.0 - val_float))
+            if is_row_level and val_float is not None:
+                fail_count = int(round(total_rows * (1.0 - val_float)))
                 metadata = {
                     "fail_count": fail_count,
                     "null_count": fail_count,  # For completeness
@@ -68,7 +81,7 @@ def validate_results(
             metric_obj = MetricResult(
                 metric_type=rule.check_type,
                 field=str(rule.field),
-                value=val_float,
+                value=val_float,  # type: ignore[arg-type]
                 total_rows=total_rows,
                 affected_row_ids=[],  # SQL aggregation doesn't return IDs
                 metadata=metadata,

@@ -531,3 +531,31 @@ class TestValidateResultsRuleMapping:
         assert len(ids) == 2
         res = validate_results((3.0, 3.0), ids, rules, total_rows=3)
         assert [r.status.value for r in res] == ["PASS", "FAIL"]
+
+
+class TestValidateResultsRounding:
+    def test_fail_count_is_rounded_not_truncated(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        # 0.9 -> 10 * (1 - 0.9) = 0.99999... must round to 1, not truncate to 0
+        res = validate_results((0.9,), ["r"], rules, total_rows=10)
+        assert res[0].metadata["fail_count"] == 1
+
+    def test_null_row_rate_on_empty_table_passes(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        res = validate_results((None,), ["r"], rules, total_rows=0)
+        assert res[0].status.value == "PASS"
+        assert res[0].pass_rate == 1.0
+
+    def test_null_aggregate_fails_with_message(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [
+            RuleDefinition(field="x", check_type="has_sum", value=0, threshold=0.0)
+        ]
+        res = validate_results((None,), ["r"], rules, total_rows=0)
+        assert res[0].status.value == "FAIL"
+        assert "NULL" in res[0].message

@@ -268,6 +268,22 @@ class AggregationConstraint:
         actual = metric.value
         tolerance = rule.threshold or 0.0
 
+        if actual is None:
+            return ValidationResult(
+                rule_id=getattr(rule, "id", ""),
+                level=ValidationLevel.TABLE,
+                category=rule.category or "aggregation",
+                check_type=rule.check_type,
+                field=str(rule.field),
+                status=ValidationStatus.FAIL,
+                pass_rate=0.0,
+                expected_value=expected,
+                actual_value=None,
+                violating_row_ids=[],
+                message=f"Expected {expected}, got NULL (no value computed)",
+                metadata=metric.metadata,
+            )
+
         if tolerance > 0:
             passed = abs(actual - expected) / expected <= tolerance
         else:
