@@ -28,7 +28,7 @@ CAPABILITIES = {
     "schema_validation": True,
     "profiling": True,
     "aggregation_analyzers": True,
-    "bifurcation": True,
+    "bifurcation": True,  # only with validate(..., bifurcate=True)
     "streaming": False,
 }
 

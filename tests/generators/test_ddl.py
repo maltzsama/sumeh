@@ -17,7 +17,6 @@ from sumeh.generators.ddl import SQLGenerator
 
 
 class TestListMethods:
-
     def test_list_dialects_returns_list(self):
         result = SQLGenerator.list_dialects()
         assert isinstance(result, list)
@@ -50,7 +49,6 @@ class TestListMethods:
 
 
 class TestGenerate:
-
     def test_returns_string(self):
         result = SQLGenerator.generate("rules", "postgres")
         assert isinstance(result, str)
@@ -107,7 +105,6 @@ class TestGenerate:
 
 
 class TestGenerateDialects:
-
     @pytest.mark.parametrize(
         "dialect",
         [
@@ -152,7 +149,6 @@ class TestGenerateDialects:
 
 
 class TestGenerateColumns:
-
     def test_rules_table_has_check_type_column(self):
         result = SQLGenerator.generate("rules", "postgres")
         assert "check_type" in result
@@ -178,7 +174,6 @@ class TestGenerateColumns:
 
 
 class TestDialectCustomizations:
-
     def test_bigquery_partition_by(self):
         result = SQLGenerator.generate("rules", "bigquery", partition_by="created_at")
         assert "PARTITION BY" in result
@@ -229,3 +224,74 @@ class TestDialectCustomizations:
 def test_rules_table_has_tolerance_column():
     result = SQLGenerator.generate("rules", "postgres")
     assert "tolerance" in result
+
+
+# Databricks options and unsupported-option handling
+
+
+class TestDatabricksOptions:
+    def test_partition_by_and_location(self):
+        result = SQLGenerator.generate(
+            "rules",
+            "databricks",
+            schema="dq",
+            partition_by="created_at",
+            location="s3://b/p",
+        )
+        assert "USING DELTA" in result
+        assert "PARTITIONED BY (created_at)" in result
+        assert "LOCATION 's3://b/p'" in result
+
+    def test_cluster_by(self):
+        result = SQLGenerator.generate(
+            "rules", "databricks", schema="dq", cluster_by=["check_type", "field"]
+        )
+        assert "USING DELTA" in result
+        assert "CLUSTER BY (check_type, field)" in result
+        assert "PARTITIONED BY" not in result
+
+    def test_partition_and_cluster_conflict(self):
+        with pytest.raises(ValueError, match="PARTITIONED BY and CLUSTER BY"):
+            SQLGenerator.generate(
+                "rules", "databricks", partition_by="created_at", cluster_by=["x"]
+            )
+
+    def test_location_is_escaped(self):
+        result = SQLGenerator.generate("rules", "databricks", location="s3://b/it's")
+        assert "LOCATION 's3://b/it\\'s'" in result
+
+    def test_all_tables(self):
+        result = SQLGenerator.generate("all", "databricks", partition_by="created_at")
+        assert result.count("PARTITIONED BY (created_at)") == 2
+
+
+class TestUnsupportedOptions:
+    @pytest.mark.parametrize(
+        "dialect,option,value",
+        [
+            ("postgres", "partition_by", "created_at"),
+            ("postgres", "location", "s3://b/p"),
+            ("snowflake", "partition_by", "created_at"),
+            ("snowflake", "location", "s3://b/p"),
+            ("bigquery", "distkey", "id"),
+            ("redshift", "cluster_by", ["id"]),
+            ("athena", "cluster_by", ["id"]),
+            ("mysql", "format", "PARQUET"),
+            ("databricks", "distkey", "id"),
+            ("duckdb", "engine", "InnoDB"),
+        ],
+    )
+    def test_raises(self, dialect, option, value):
+        with pytest.raises(ValueError, match=option):
+            SQLGenerator.generate("rules", dialect, **{option: value})
+
+    def test_unknown_option_raises(self):
+        with pytest.raises(ValueError, match="bogus"):
+            SQLGenerator.generate("rules", "bigquery", bogus=1)
+
+    def test_empty_values_are_ignored(self):
+        SQLGenerator.generate("rules", "postgres", partition_by=None, cluster_by=[])
+
+    def test_aliases_use_canonical_dialect(self):
+        with pytest.raises(ValueError, match="partition_by"):
+            SQLGenerator.generate("rules", "postgresql", partition_by="x")

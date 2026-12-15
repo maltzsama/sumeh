@@ -24,6 +24,9 @@ Types, auto-increment and defaults are translated for every dialect. These diale
 | **Redshift** | `distkey`, `sortkey` |
 | **Athena** | `location`, `format` |
 | **MySQL** | `engine` |
+| **Databricks** | `partition_by`, `cluster_by`, `location` (emits `USING DELTA`; `partition_by` and `cluster_by` cannot be combined) |
+
+Passing an option the chosen dialect does not support raises `ValueError` instead of being silently dropped.
 
 ## Table Schemas
 
