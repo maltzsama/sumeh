@@ -5,7 +5,10 @@ Sumeh Core Utilities.
 Engine detection and capability checking for cross-engine support.
 """
 
-from typing import Any, Dict, List
+import ast
+import json
+from functools import lru_cache
+from typing import Any, Dict, List, Tuple
 
 
 # Engine Detection & Capabilities
@@ -213,3 +216,30 @@ def list_engines_with_capability(capability: str) -> List[str]:
         "bigquery",
     ]
     return [eng for eng in all_engines if has_capability(eng, capability)]
+
+
+@lru_cache(maxsize=256)
+def parse_literal_collection(text: str) -> Tuple[Any, ...]:
+    """
+    Safely parse a string such as ``"['a', 'b']"`` into a tuple of values.
+
+    Uses ``ast.literal_eval`` (falling back to ``json.loads``), so arbitrary
+    expressions are never executed. Results are cached per distinct string.
+
+    Raises:
+        ValueError: If the text is not a literal list, tuple or set.
+    """
+    try:
+        parsed = ast.literal_eval(text)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Expected a literal list/tuple/set, got unparseable value: {text!r}"
+            ) from exc
+    if not isinstance(parsed, (list, tuple, set, frozenset)):
+        raise ValueError(
+            f"Expected a list/tuple/set, got {type(parsed).__name__}: {text!r}"
+        )
+    return tuple(parsed)
