@@ -28,8 +28,12 @@ import pandas as pd
 rules = [
     RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0),
     RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
-    RuleDefinition(field="age", check_type="has_mean", value=35.0, threshold=0.1)
+    RuleDefinition(field="age", check_type="has_mean", value=35.0, tolerance=0.1)
 ]
+
+# Table-level rules (has_mean, has_sum, ...) are exact unless `tolerance` is set.
+# `tolerance` is relative (0.1 = 10%), or absolute when the expected value is 0.
+# `threshold` is the minimum pass rate and only applies to row-level rules.
 
 # OR load from a CSV using standard Pandas
 df_rules = pd.read_csv("rules.csv")

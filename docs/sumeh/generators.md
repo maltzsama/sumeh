@@ -53,6 +53,7 @@ CREATE TABLE rules (
     check_type    VARCHAR(100) NOT NULL,
     value         TEXT,
     threshold     FLOAT        DEFAULT 1.0,
+    tolerance     FLOAT,
     execute       BOOLEAN      DEFAULT TRUE,
     created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP

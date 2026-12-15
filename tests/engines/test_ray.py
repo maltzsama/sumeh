@@ -469,7 +469,7 @@ class TestRayEngineIntegration:
 
         rules = [
             RuleDefinition(
-                field="age", check_type="has_mean", value=29.4, threshold=0.1
+                field="age", check_type="has_mean", value=29.4, tolerance=0.1
             )
         ]
         report = ray_validate(ray_dataset, rules)

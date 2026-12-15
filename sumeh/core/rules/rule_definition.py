@@ -5,6 +5,7 @@ Combines original RuleDef features with metadata preservation.
 """
 
 import ast
+import math
 import re
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, date
@@ -31,7 +32,9 @@ class RuleDefinition:
         field: Column name(s) to validate
         check_type: Validation rule type
         value: Threshold or comparison value
-        threshold: Pass rate threshold (0.0-1.0)
+        threshold: Minimum pass rate for row-level rules (0.0-1.0)
+        tolerance: Relative tolerance for table-level aggregation rules
+            (None means exact match). Absolute when the expected value is 0.
         execute: Whether rule should be executed
         category: Rule category (auto-populated)
         level: Validation level (auto-populated)
@@ -45,6 +48,7 @@ class RuleDefinition:
     check_type: str
     value: Any = None
     threshold: float = 1.0
+    tolerance: Optional[float] = None
     level: str = "ROW"
     category: str = "unknown"
     execute: bool = True
@@ -58,6 +62,10 @@ class RuleDefinition:
             self.metadata = {}
 
         self.field = self._parse_field(self.field)
+
+        # NaN (e.g. an empty column read through pandas) means "not set"
+        if isinstance(self.tolerance, float) and math.isnan(self.tolerance):
+            self.tolerance = None
 
         rule_def = RuleRegistry.get_rule(self.check_type)
         if rule_def is None:
@@ -97,6 +105,7 @@ class RuleDefinition:
             "check_type",
             "value",
             "threshold",
+            "tolerance",
             "level",
             "category",
             "execute",
@@ -114,6 +123,8 @@ class RuleDefinition:
             threshold = float(data.get("threshold", 1.0))
         except (ValueError, TypeError):
             threshold = 1.0
+
+        tolerance = cls._parse_tolerance(data.get("tolerance"))
 
         # Parse execute
         execute = data.get("execute", True)
@@ -142,12 +153,36 @@ class RuleDefinition:
             check_type=check_type,
             value=value,
             threshold=threshold,
+            tolerance=tolerance,
             execute=execute,
             category=category,
             level=level,
             updated_at=updated_at,
             metadata=metadata,  # ✅ Preserved!
         )
+
+    @staticmethod
+    def _parse_tolerance(raw: Any) -> Optional[float]:
+        """Parse tolerance; None/empty/NaN means unset, invalid raises ValueError."""
+        if raw is None:
+            return None
+        if isinstance(raw, str):
+            raw = raw.strip()
+            if raw == "" or raw.upper() in ("NULL", "NONE", "NAN"):
+                return None
+        if isinstance(raw, bool):
+            raise ValueError(f"Invalid tolerance {raw!r}: must be a number >= 0")
+        try:
+            value = float(raw)
+        except (ValueError, TypeError):
+            raise ValueError(
+                f"Invalid tolerance {raw!r}: must be a number >= 0"
+            ) from None
+        if math.isnan(value):
+            return None
+        if value < 0 or math.isinf(value):
+            raise ValueError(f"Invalid tolerance {raw!r}: must be a number >= 0")
+        return value
 
     @staticmethod
     def _parse_field(field_input: Any) -> Union[str, List[str]]:
@@ -299,6 +334,7 @@ class RuleDefinition:
             "check_type": self.check_type,
             "value": self.value,
             "threshold": self.threshold,
+            "tolerance": self.tolerance,
             "level": self.level,
             "category": self.category,
             "execute": self.execute,

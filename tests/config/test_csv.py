@@ -247,7 +247,7 @@ def test_save_and_reload_roundtrip(tmp_path):
             threshold=0.95,
         ),
         RuleDefinition(
-            field="revenue", check_type="has_mean", value=3000.0, threshold=0.1
+            field="revenue", check_type="has_mean", value=3000.0, tolerance=0.1
         ),
     ]
     output = tmp_path / "roundtrip.csv"
@@ -306,3 +306,46 @@ def test_load_rules_csv_parses_execute_column(tmp_path):
     )
     rules = load_rules_csv(p)
     assert [r.execute for r in rules] == [False, True, True]
+
+
+class TestCsvTolerance:
+
+    def test_tolerance_column_loaded(self, tmp_path):
+        from sumeh.config.csv import load_rules_csv
+
+        p = tmp_path / "r.csv"
+        p.write_text(
+            "field,check_type,value,threshold,tolerance\n"
+            "x,has_mean,3.0,,0.1\n"
+            "x,has_sum,13,,\n"
+        )
+        rules = load_rules_csv(p)
+        assert rules[0].tolerance == 0.1
+        assert rules[1].tolerance is None
+
+    def test_csv_without_tolerance_column_still_loads(self, tmp_path):
+        from sumeh.config.csv import load_rules_csv
+
+        p = tmp_path / "r.csv"
+        p.write_text("field,check_type,value,threshold\nx,has_mean,3.0,\n")
+        assert load_rules_csv(p)[0].tolerance is None
+
+    def test_invalid_tolerance_raises(self, tmp_path):
+        from sumeh.config.csv import load_rules_csv
+
+        p = tmp_path / "r.csv"
+        p.write_text("field,check_type,value,tolerance\nx,has_mean,3.0,abc\n")
+        with pytest.raises(ValueError, match="tolerance"):
+            load_rules_csv(p)
+
+    def test_save_load_round_trip(self, tmp_path):
+        from sumeh.config.csv import load_rules_csv, save_rules_csv
+
+        p = tmp_path / "r.csv"
+        rules = [
+            RuleDefinition(field="x", check_type="has_mean", value=3.0, tolerance=0.1),
+            RuleDefinition(field="x", check_type="has_sum", value=13.0),
+        ]
+        save_rules_csv(rules, p)
+        loaded = load_rules_csv(p)
+        assert [r.tolerance for r in loaded] == [0.1, None]

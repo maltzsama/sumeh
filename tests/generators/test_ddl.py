@@ -224,3 +224,8 @@ class TestDialectCustomizations:
         # Should not have dangling option lines
         assert "PARTITION BY" not in result
         assert "DISTKEY" not in result
+
+
+def test_rules_table_has_tolerance_column():
+    result = SQLGenerator.generate("rules", "postgres")
+    assert "tolerance" in result

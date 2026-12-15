@@ -398,44 +398,44 @@ def rule_validate_date_format():
 
 @pytest.fixture
 def rule_has_min():
-    return RuleDefinition(field="age", check_type="has_min", value=20.0, threshold=0.0)
+    return RuleDefinition(field="age", check_type="has_min", value=20.0, tolerance=0.0)
 
 
 @pytest.fixture
 def rule_has_max():
-    return RuleDefinition(field="age", check_type="has_max", value=60.0, threshold=0.0)
+    return RuleDefinition(field="age", check_type="has_max", value=60.0, tolerance=0.0)
 
 
 @pytest.fixture
 def rule_has_mean():
     return RuleDefinition(
-        field="age", check_type="has_mean", value=40.0, threshold=0.05
+        field="age", check_type="has_mean", value=40.0, tolerance=0.05
     )
 
 
 @pytest.fixture
 def rule_has_sum():
-    return RuleDefinition(field="age", check_type="has_sum", value=200.0, threshold=0.0)
+    return RuleDefinition(field="age", check_type="has_sum", value=200.0, tolerance=0.0)
 
 
 @pytest.fixture
 def rule_has_std():
     return RuleDefinition(
-        field="age", check_type="has_std", value=15.81, threshold=0.05
+        field="age", check_type="has_std", value=15.81, tolerance=0.05
     )
 
 
 @pytest.fixture
 def rule_has_cardinality():
     return RuleDefinition(
-        field="category", check_type="has_cardinality", value=3, threshold=0.0
+        field="category", check_type="has_cardinality", value=3, tolerance=0.0
     )
 
 
 @pytest.fixture
 def rule_has_entropy():
     return RuleDefinition(
-        field="category", check_type="has_entropy", value=1.5, threshold=0.2
+        field="category", check_type="has_entropy", value=1.5, tolerance=0.2
     )
 
 
@@ -477,11 +477,11 @@ def rules_basic():
 def rules_aggregation():
     """Table-level rules only."""
     return [
-        RuleDefinition(field="age", check_type="has_mean", value=40.0, threshold=0.05),
-        RuleDefinition(field="age", check_type="has_min", value=20.0, threshold=0.0),
-        RuleDefinition(field="age", check_type="has_max", value=60.0, threshold=0.0),
+        RuleDefinition(field="age", check_type="has_mean", value=40.0, tolerance=0.05),
+        RuleDefinition(field="age", check_type="has_min", value=20.0, tolerance=0.0),
+        RuleDefinition(field="age", check_type="has_max", value=60.0, tolerance=0.0),
         RuleDefinition(
-            field="category", check_type="has_cardinality", value=3, threshold=0.0
+            field="category", check_type="has_cardinality", value=3, tolerance=0.0
         ),
     ]
 
@@ -508,7 +508,7 @@ def rules_all_categories():
             threshold=1.0,
         ),
         RuleDefinition(
-            field="revenue", check_type="has_mean", value=3000.0, threshold=0.1
+            field="revenue", check_type="has_mean", value=3000.0, tolerance=0.1
         ),
         RuleDefinition(field="created_at", check_type="is_today", threshold=1.0),
     ]

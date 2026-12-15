@@ -4,6 +4,10 @@ Constraint comparators - COMPLETE IMPLEMENTATION.
 All constraints for validating metrics against rules.
 """
 
+import math
+import warnings
+from typing import Any, Optional
+
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.models.validation import (
     ValidationResult,
@@ -263,43 +267,128 @@ class AggregationConstraint:
     """
 
     @staticmethod
-    def check(metric: MetricResult, rule: RuleDefinition) -> ValidationResult:
-        expected = rule.value
-        actual = metric.value
-        tolerance = rule.threshold or 0.0
-
-        if actual is None:
-            return ValidationResult(
-                rule_id=getattr(rule, "id", ""),
-                level=ValidationLevel.TABLE,
-                category=rule.category or "aggregation",
-                check_type=rule.check_type,
-                field=str(rule.field),
-                status=ValidationStatus.FAIL,
-                pass_rate=0.0,
-                expected_value=expected,
-                actual_value=None,
-                violating_row_ids=[],
-                message=f"Expected {expected}, got NULL (no value computed)",
-                metadata=metric.metadata,
+    def _effective_tolerance(rule: RuleDefinition) -> float:
+        """Resolve tolerance: explicit field, deprecated threshold, else exact."""
+        if rule.tolerance is not None:
+            return float(rule.tolerance)
+        threshold = rule.threshold
+        if threshold is not None and not math.isclose(threshold, 1.0):
+            warnings.warn(
+                "using threshold as tolerance for table-level rules is "
+                "deprecated; use tolerance=",
+                DeprecationWarning,
+                stacklevel=3,
             )
+            return float(threshold)
+        return 0.0
 
-        if tolerance > 0:
-            passed = abs(actual - expected) / expected <= tolerance
-        else:
-            passed = actual == expected
-
+    @staticmethod
+    def _result(
+        metric: MetricResult,
+        rule: RuleDefinition,
+        status: ValidationStatus,
+        expected: Any,
+        actual: Any,
+        message: Optional[str],
+        tolerance: Optional[float],
+    ) -> ValidationResult:
+        passed = status == ValidationStatus.PASS
+        metadata = dict(metric.metadata or {})
+        metadata["tolerance"] = tolerance
         return ValidationResult(
             rule_id=getattr(rule, "id", ""),
             level=ValidationLevel.TABLE,
             category=rule.category or "aggregation",
             check_type=rule.check_type,
             field=str(rule.field),
-            status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
+            status=status,
             pass_rate=1.0 if passed else 0.0,
             expected_value=expected,
             actual_value=actual,
             violating_row_ids=[],
-            message=None if passed else f"Expected {expected}, got {actual}",
-            metadata=metric.metadata,
+            message=message,
+            metadata=metadata,
+        )
+
+    @staticmethod
+    def check(metric: MetricResult, rule: RuleDefinition) -> ValidationResult:
+        expected = rule.value
+        actual = metric.value
+        result = AggregationConstraint._result
+
+        if rule.tolerance is not None and not (
+            isinstance(rule.tolerance, (int, float))
+            and not isinstance(rule.tolerance, bool)
+            and math.isfinite(rule.tolerance)
+            and rule.tolerance >= 0
+        ):
+            return result(
+                metric,
+                rule,
+                ValidationStatus.ERROR,
+                expected,
+                actual,
+                f"Invalid tolerance {rule.tolerance!r}: must be a number >= 0",
+                None,
+            )
+
+        if (
+            expected is None
+            or isinstance(expected, bool)
+            or not isinstance(expected, (int, float))
+            or not math.isfinite(expected)
+        ):
+            return result(
+                metric,
+                rule,
+                ValidationStatus.ERROR,
+                expected,
+                actual,
+                f"Expected value must be a finite number for {rule.check_type}, "
+                f"got {expected!r}",
+                None,
+            )
+
+        tolerance = AggregationConstraint._effective_tolerance(rule)
+        if tolerance < 0 or not math.isfinite(tolerance):
+            return result(
+                metric,
+                rule,
+                ValidationStatus.ERROR,
+                expected,
+                actual,
+                f"Invalid tolerance {tolerance!r}: must be a number >= 0",
+                None,
+            )
+
+        if actual is None or (isinstance(actual, float) and math.isnan(actual)):
+            return result(
+                metric,
+                rule,
+                ValidationStatus.FAIL,
+                expected,
+                None,
+                f"Expected {expected}, got NULL/NaN (no value computed)",
+                tolerance,
+            )
+
+        if tolerance == 0:
+            passed = math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)
+        elif expected != 0:
+            passed = abs(actual - expected) / abs(expected) <= tolerance
+        else:
+            passed = abs(actual) <= tolerance
+
+        return result(
+            metric,
+            rule,
+            ValidationStatus.PASS if passed else ValidationStatus.FAIL,
+            expected,
+            actual,
+            (
+                None
+                if passed
+                else f"Expected {expected}, got {actual} (tolerance {tolerance})"
+            ),
+            tolerance,
         )

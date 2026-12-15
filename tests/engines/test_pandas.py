@@ -584,7 +584,7 @@ class TestPandasValidate:
         df = pd.DataFrame({"age": [20, 30, 40, 50, 60]})
         rules = [
             RuleDefinition(
-                field="age", check_type="has_mean", value=40.0, threshold=0.0
+                field="age", check_type="has_mean", value=40.0, tolerance=0.0
             )
         ]
         report = validate(df, rules)
@@ -612,7 +612,7 @@ class TestPandasValidate:
         rules = [
             RuleDefinition(field="user_id", check_type="is_unique"),
             RuleDefinition(
-                field="age", check_type="has_mean", value=40.0, threshold=0.0
+                field="age", check_type="has_mean", value=40.0, tolerance=0.0
             ),
         ]
         report = validate(df, rules)
