@@ -4,12 +4,41 @@ on:
   workflow_call:
 
   pull_request:
-    branches: [main, develop, 'release/*']
 
   push:
-    branches: [main, develop, 'release/*']
+    branches: [main, 'release/*']
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
+  lint:
+    name: Lint and type-check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install -e '.[polars,duckdb,dask,ray,bigquery,snowflake,redshift,athena,trino,doris,dev]'
+
+      - name: Run linter (ruff)
+        run: ruff check .
+
+      - name: Run type checker (mypy)
+        run: mypy sumeh/ --ignore-missing-imports
+
   test:
     name: Test Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -27,25 +56,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Install hatch
-        run: pip install hatch
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
-        run: |
-          hatch run pip install -e '.[polars,duckdb,dask,ray,bigquery,snowflake,redshift,athena,trino,doris,dev]'
-
-      - name: Run linter (ruff)
-        run: hatch run ruff check . --exit-zero
-
-      - name: Run type checker (mypy)
-        run: hatch run mypy sumeh/ --ignore-missing-imports --no-error-summary || true
+        run: python -m pip install -e '.[polars,duckdb,dask,ray,bigquery,snowflake,redshift,athena,trino,doris,dev]'
 
       - name: Run tests with coverage
         run: |
-          hatch run pytest tests/ \
+          pytest tests/ \
             --cov=sumeh \
             --cov-branch \
+            --cov-fail-under=51 \
             --cov-report=xml \
             --cov-report=term
 
@@ -67,3 +89,48 @@ jobs:
             .pytest_cache/
             coverage.xml
           retention-days: 7
+
+  pyspark:
+    name: PySpark tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: python -m pip install -e '.[pyspark,dev]'
+
+      - name: Run PySpark tests
+        run: pytest tests/engines/test_pyspark.py -v
+
+  ci-ok:
+    name: CI OK
+    needs: [lint, test, pyspark]
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check required jobs
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "At least one required job did not succeed"
+              exit 1
+            fi
+          done

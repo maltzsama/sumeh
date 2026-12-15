@@ -10,12 +10,11 @@ from datetime import date, timedelta
 
 pyspark = pytest.importorskip("pyspark", reason="pyspark not installed")
 
-from pyspark.sql import SparkSession
-from pyspark.sql import functions as F
+from pyspark.sql import SparkSession  # noqa: E402
 
-from sumeh.core.rules.rule_model import RuleDefinition
-from sumeh.core.models.validation import ValidationStatus
-from sumeh.engines.pyspark import validate
+from sumeh.core.rules.rule_model import RuleDefinition  # noqa: E402
+from sumeh.core.models.validation import ValidationStatus  # noqa: E402
+from sumeh.engines.pyspark import validate  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Session fixture — one SparkSession for the whole module

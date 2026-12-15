@@ -255,7 +255,7 @@ def test_save_and_reload_roundtrip(tmp_path):
     reloaded = load_rules_csv(output)
 
     assert len(reloaded) == len(original)
-    for orig, reloaded_rule in zip(original, reloaded):
+    for orig, reloaded_rule in zip(original, reloaded, strict=True):
         assert orig.field == reloaded_rule.field
         assert orig.check_type == reloaded_rule.check_type
         assert orig.threshold == pytest.approx(reloaded_rule.threshold)

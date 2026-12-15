@@ -228,7 +228,7 @@ def sumeh_check_date_today(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date != date.today():
             return "not_today"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -244,7 +244,7 @@ def sumeh_check_date_yesterday(value):
         yesterday = date.today() - timedelta(days=1)
         if val_date != yesterday:
             return "not_yesterday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -260,7 +260,7 @@ def sumeh_check_date_t_minus_2(value):
         target = date.today() - timedelta(days=2)
         if val_date != target:
             return "not_t_minus_2"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -276,7 +276,7 @@ def sumeh_check_date_t_minus_3(value):
         target = date.today() - timedelta(days=3)
         if val_date != target:
             return "not_t_minus_3"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -291,7 +291,7 @@ def sumeh_check_date_past(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date >= date.today():
             return "not_past_date"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -306,7 +306,7 @@ def sumeh_check_date_future(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date <= date.today():
             return "not_future_date"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -321,7 +321,7 @@ def sumeh_check_date_weekday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() >= 5:  # 5=Sat, 6=Sun
             return "not_weekday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -336,7 +336,7 @@ def sumeh_check_date_weekend(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() < 5:  # 0-4 = Mon-Fri
             return "not_weekend"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -351,7 +351,7 @@ def sumeh_check_date_monday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 0:
             return "not_monday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -366,7 +366,7 @@ def sumeh_check_date_tuesday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 1:
             return "not_tuesday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -381,7 +381,7 @@ def sumeh_check_date_wednesday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 2:
             return "not_wednesday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -396,7 +396,7 @@ def sumeh_check_date_thursday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 3:
             return "not_thursday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -411,7 +411,7 @@ def sumeh_check_date_friday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 4:
             return "not_friday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -426,7 +426,7 @@ def sumeh_check_date_saturday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 5:
             return "not_saturday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -441,7 +441,7 @@ def sumeh_check_date_sunday(value):
         val_date = value.date() if hasattr(value, "date") else value
         if val_date.weekday() != 6:
             return "not_sunday"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -458,7 +458,7 @@ def sumeh_check_date_between(value, start_str, end_str):
         end = datetime.strptime(end_str, "%Y-%m-%d").date()
         if val_date < start or val_date > end:
             return f"not_between:{start_str}-{end_str}"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -474,7 +474,7 @@ def sumeh_check_date_after(value, target_str):
         target = datetime.strptime(target_str, "%Y-%m-%d").date()
         if val_date <= target:
             return f"not_after:{target_str}"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -490,7 +490,7 @@ def sumeh_check_date_before(value, target_str):
         target = datetime.strptime(target_str, "%Y-%m-%d").date()
         if val_date >= target:
             return f"not_before:{target_str}"
-    except:
+    except Exception:
         return "invalid_date"
     return None
 
@@ -549,7 +549,6 @@ def get_all_udfs():
 
 def validate_all_implement_protocol():
     """Verify all UDFs implement IStreamValidator protocol."""
-    from sumeh.engines.pyflink.protocols import IStreamValidator
 
     for name, udf_func in UDF_REGISTRY.items():
         if not hasattr(udf_func, "__stream_validator__"):

@@ -50,7 +50,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
 
                 try:
                     value = json.loads(value)
-                except:
+                except Exception:
                     # Keep as string
                     pass
             else:
@@ -60,7 +60,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
             threshold = row.get("threshold", "1.0")
             try:
                 threshold = float(threshold) if threshold else 1.0
-            except:
+            except Exception:
                 threshold = 1.0
 
             # Create RuleDef

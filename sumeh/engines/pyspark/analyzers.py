@@ -257,7 +257,7 @@ class ColumnComparisonAnalyzer:
         other_field = rule.value
 
         if field not in df.columns or other_field not in df.columns:
-            raise KeyError(f"Fields not found")
+            raise KeyError("Fields not found")
 
         fail_condition = F.col(field) != F.col(other_field)
 

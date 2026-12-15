@@ -321,7 +321,7 @@ class LogicAnalyzer:
             def eval_partition(pdf):
                 try:
                     return pdf.eval(expression)
-                except:
+                except Exception:
                     return pd.Series([False] * len(pdf), index=pdf.index)
 
             pass_mask = df.map_partitions(eval_partition, meta=("mask", "bool"))
