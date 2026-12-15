@@ -5,9 +5,18 @@ Maps business rules to SQLGlot Abstract Syntax Trees (AST).
 Achieves parity with Pandas engine features (Dates, Patterns, Multi-field).
 """
 
+import datetime
+
 import sqlglot
 import sqlglot.expressions as exp
 
+from sumeh.core import clock
+from sumeh.core.logic.dates import (
+    DAYS_BEFORE_TODAY,
+    ISO_DATE_REGEX,
+    WEEKDAY_NUMBERS,
+    parse_rule_dates,
+)
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 # ============================================================================
@@ -342,110 +351,113 @@ class SatisfiesAnalyzer(RowAnalyzer):
 # ============================================================================
 
 
+def _date_literal(day: datetime.date) -> exp.Expression:
+    """``CAST('YYYY-MM-DD' AS DATE)``: a portable DATE literal."""
+    return exp.Cast(
+        this=exp.Literal.string(day.isoformat()), to=exp.DataType.build("date")
+    )
+
+
+def _calendar_day(col: exp.Expression) -> exp.Expression:
+    """
+    The calendar date of ``col`` or NULL when it is not a date.
+
+    The value is rendered as text and its leading ``YYYY-MM-DD`` is parsed, so
+    DATE, TIMESTAMP and ISO-string columns share one path (for timestamps the
+    date is the one printed by the engine, in its session time zone). Text that
+    is not ISO-formatted yields NULL; engines without ``TRY_CAST`` (Redshift,
+    Doris) still raise on an impossible date such as ``2024-02-30``.
+    """
+    text = exp.Trim(this=exp.Cast(this=col.copy(), to=exp.DataType.build("varchar")))
+    looks_iso = exp.RegexpLike(
+        this=text.copy(), expression=exp.Literal.string(ISO_DATE_REGEX)
+    )
+    parsed = exp.TryCast(
+        this=exp.Substring(
+            this=text.copy(), start=exp.Literal.number(1), length=exp.Literal.number(10)
+        ),
+        to=exp.DataType.build("date"),
+    )
+    return exp.Case(ifs=[exp.If(this=looks_iso, true=parsed)])
+
+
+def _weekday(day: exp.Expression) -> exp.Expression:
+    """Monday=0 .. Sunday=6, from the day count since Monday 0001-01-01."""
+    since_monday = exp.DateDiff(
+        this=day.copy(),
+        expression=_date_literal(datetime.date(1, 1, 1)),
+        unit=exp.var("DAY"),
+    )
+    return exp.Mod(this=exp.paren(since_monday), expression=exp.Literal.number(7))
+
+
+def _number(value: int) -> exp.Expression:
+    return exp.Literal.number(value)
+
+
+def date_row_condition(rule: RuleDefinition) -> exp.Expression:
+    """
+    PASS condition of every date rule: a NULL value passes, a value that is not
+    a date fails, otherwise the comparison on its calendar date decides. Today
+    is a DATE literal from :mod:`sumeh.core.clock`, never ``CURRENT_DATE``.
+    """
+    col = _to_col(_first_field(rule))
+    check = rule.check_type
+    bound = parse_rule_dates(check, rule.value)  # ValueError on a bad rule value
+    day = _calendar_day(col)
+    now = clock.today()
+
+    cmp: exp.Expression
+    if check in DAYS_BEFORE_TODAY:
+        target = now - datetime.timedelta(days=DAYS_BEFORE_TODAY[check])
+        cmp = exp.EQ(this=day.copy(), expression=_date_literal(target))
+    elif check == "is_past_date":
+        cmp = exp.LT(this=day.copy(), expression=_date_literal(now))
+    elif check == "is_future_date":
+        cmp = exp.GT(this=day.copy(), expression=_date_literal(now))
+    elif check == "is_date_after":
+        cmp = exp.GT(this=day.copy(), expression=_date_literal(bound))
+    elif check == "is_date_before":
+        cmp = exp.LT(this=day.copy(), expression=_date_literal(bound))
+    elif check == "is_date_between":
+        cmp = exp.Between(
+            this=day.copy(),
+            low=_date_literal(bound[0]),
+            high=_date_literal(bound[1]),
+        )
+    elif check == "is_on_weekday":
+        cmp = exp.LT(this=_weekday(day), expression=_number(5))
+    elif check == "is_on_weekend":
+        cmp = exp.GTE(this=_weekday(day), expression=_number(5))
+    elif check in WEEKDAY_NUMBERS:
+        cmp = exp.EQ(
+            this=_weekday(day), expression=_number(WEEKDAY_NUMBERS[check])
+        )
+    else:
+        raise NotImplementedError(f"Date analyzer: check_type '{check}' not implemented")
+
+    is_date = exp.Not(this=exp.Is(this=day.copy(), expression=exp.Null()))
+    return _ignore_null(exp.And(this=is_date, expression=exp.paren(cmp)), col)
+
+
 class DateAnalyzer(RowAnalyzer):
-    @staticmethod
-    def row_condition(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        check_type = rule.check_type
-        now = exp.CurrentDate()
-
-        cond: exp.Expression
-
-        if check_type == "is_today":
-            cond = exp.EQ(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=now
-            )
-
-        elif check_type in ("is_t_minus_1", "is_yesterday"):
-            target = exp.DateSub(this=now, expression=exp.Literal.number(1))
-            cond = exp.EQ(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=target
-            )
-
-        elif check_type == "is_t_minus_2":
-            target = exp.DateSub(this=now, expression=exp.Literal.number(2))
-            cond = exp.EQ(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=target
-            )
-
-        elif check_type == "is_t_minus_3":
-            target = exp.DateSub(this=now, expression=exp.Literal.number(3))
-            cond = exp.EQ(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=target
-            )
-
-        elif check_type == "is_past_date":
-            cond = exp.LT(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=now
-            )
-
-        elif check_type == "is_future_date":
-            cond = exp.GT(
-                this=exp.DateTrunc(unit=exp.var("DAY"), this=col), expression=now
-            )
-
-        elif check_type == "is_on_weekend":
-            dow = exp.DayOfWeek(this=col)
-            cond = exp.In(
-                this=dow, expressions=[exp.Literal.number(1), exp.Literal.number(7)]
-            )
-
-        elif check_type == "is_on_weekday":
-            dow = exp.DayOfWeek(this=col)
-            cond = exp.Not(
-                this=exp.In(
-                    this=dow,
-                    expressions=[exp.Literal.number(1), exp.Literal.number(7)],
-                )
-            )
-
-        else:
-            raise NotImplementedError(
-                f"DateAnalyzer: check_type '{check_type}' not implemented"
-            )
-
-        return cond
-
-
-class WeekdayAnalyzer(RowAnalyzer):
-    """
-    Handles is_on_monday … is_on_sunday.
-
-    DOW convention: Sunday=1, Monday=2 … Saturday=7
-    (BigQuery / Spark / Trino native convention).
-
-    DuckDB and Snowflake use Sunday=0 — on those engines the result will be
-    off-by-one. Use `satisfies` with engine-specific SQL for exact checks on
-    those dialects.
-    """
-
-    _DOW = {
-        "is_on_sunday": 1,
-        "is_on_monday": 2,
-        "is_on_tuesday": 3,
-        "is_on_wednesday": 4,
-        "is_on_thursday": 5,
-        "is_on_friday": 6,
-        "is_on_saturday": 7,
-    }
+    """All date rules (spec G1-G6); ``today`` is injected as a DATE literal."""
 
     @staticmethod
     def row_condition(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        day_num = WeekdayAnalyzer._DOW.get(rule.check_type)
-        if day_num is None:
+        return date_row_condition(rule)
+
+
+class WeekdayAnalyzer(DateAnalyzer):
+    """``is_on_monday`` ... ``is_on_sunday`` (portable ISO weekday, Monday=0)."""
+
+    @staticmethod
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
+        if rule.check_type not in WEEKDAY_NUMBERS:
             raise NotImplementedError(
                 f"WeekdayAnalyzer: unknown check_type '{rule.check_type}'"
             )
-        dow = exp.DayOfWeek(this=col)
-        cond: exp.Expression = exp.EQ(this=dow, expression=exp.Literal.number(day_num))
-        return cond
+        return date_row_condition(rule)
 
 
 class ValidateDateFormatAnalyzer(RowAnalyzer):
@@ -469,38 +481,12 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
         return exp.Not(this=is_null)
 
 
-class DateBetweenAnalyzer(RowAnalyzer):
-    @staticmethod
-    def row_condition(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        start = exp.Cast(
-            this=exp.Literal.string(str(rule.value[0])), to=exp.DataType.build("date")
-        )
-        end = exp.Cast(
-            this=exp.Literal.string(str(rule.value[1])), to=exp.DataType.build("date")
-        )
-        cond: exp.Expression = exp.Between(this=col, low=start, high=end)
-        return cond
+class DateBetweenAnalyzer(DateAnalyzer):
+    pass
 
 
-class DateComparisonAnalyzer(RowAnalyzer):
-    @staticmethod
-    def row_condition(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        target = exp.Cast(
-            this=exp.Literal.string(str(rule.value)), to=exp.DataType.build("date")
-        )
-        if rule.check_type == "is_date_after":
-            cond: exp.Expression = exp.GT(this=col, expression=target)
-        else:
-            cond = exp.LT(this=col, expression=target)
-        return cond
+class DateComparisonAnalyzer(DateAnalyzer):
+    pass
 
 
 # ============================================================================

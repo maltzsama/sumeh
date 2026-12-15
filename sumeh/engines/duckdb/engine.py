@@ -33,6 +33,17 @@ def _fetch_scalar(con, sql: str):
     return row[0]
 
 
+def _new_connection() -> duckdb.DuckDBPyConnection:
+    """
+    In-memory connection pinned to UTC, so the calendar date of a TIMESTAMPTZ
+    does not depend on the machine's time zone. A caller-supplied connection
+    keeps its own ``TimeZone`` setting.
+    """
+    con = duckdb.connect(":memory:")
+    con.execute("SET TimeZone = 'UTC'")
+    return con
+
+
 def validate(
     df: Union[Any, str, duckdb.DuckDBPyRelation],
     rules: List[RuleDefinition],
@@ -60,7 +71,7 @@ def validate(
 
     try:
         if isinstance(df, duckdb.DuckDBPyRelation):
-            con = connection or duckdb.connect(":memory:")
+            con = connection or _new_connection()
             should_close = connection is None
             df.create_view(table_name, replace=True)
 
@@ -89,7 +100,7 @@ def validate(
                 )
 
         else:  # In-memory DataFrame (pandas, polars, arrow)
-            con = connection or duckdb.connect(":memory:")
+            con = connection or _new_connection()
             should_close = connection is None
             con.register(table_name, df)
             total_rows = (
