@@ -20,6 +20,7 @@ from sumeh.core.models.validation import (
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.duckdb.validator import ValidatedDuckDBDataFrame
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.identifiers import count_query, table_expr
 from sumeh.engines.sql_core.registry import row_fail_condition
 from sumeh.engines.sql_core.runner import run_with_isolation
 
@@ -42,6 +43,20 @@ def _new_connection() -> duckdb.DuckDBPyConnection:
     con = duckdb.connect(":memory:")
     con.execute("SET TimeZone = 'UTC'")
     return con
+
+
+def _object_name(table_name: str) -> str:
+    """
+    Name under which an in-memory object is registered. Must be a single,
+    valid identifier part; returned unquoted so register()/create_view() and
+    the generated SQL refer to the same object.
+    """
+    table = table_expr(table_name, "duckdb")
+    if table.args.get("db") or table.args.get("catalog"):
+        raise ValueError(
+            f"Invalid table name {table_name!r}: a registered object cannot be qualified."
+        )
+    return table.name
 
 
 def validate(
@@ -71,13 +86,12 @@ def validate(
 
     try:
         if isinstance(df, duckdb.DuckDBPyRelation):
+            table_name = _object_name(table_name)
             con = connection or _new_connection()
             should_close = connection is None
             df.create_view(table_name, replace=True)
 
-            total_rows = _fetch_scalar(
-                con=con, sql=f"SELECT COUNT(*) FROM {table_name}"
-            )
+            total_rows = _fetch_scalar(con=con, sql=count_query(table_name, "duckdb"))
 
         elif isinstance(df, str):
             if not connection:
@@ -86,10 +100,9 @@ def validate(
                 )
             con = connection
             table_name = df
+            count_sql = count_query(table_name, "duckdb")  # rejects invalid names
             try:
-                total_rows = _fetch_scalar(
-                    con=con, sql=f"SELECT COUNT(*) FROM {table_name}"
-                )
+                total_rows = _fetch_scalar(con=con, sql=count_sql)
             except Exception:
                 return ValidationReport(
                     results=[],
@@ -100,13 +113,14 @@ def validate(
                 )
 
         else:  # In-memory DataFrame (pandas, polars, arrow)
+            table_name = _object_name(table_name)
             con = connection or _new_connection()
             should_close = connection is None
             con.register(table_name, df)
             total_rows = (
                 len(df)
                 if hasattr(df, "__len__")
-                else _fetch_scalar(con, f"SELECT COUNT(*) FROM {table_name}")
+                else _fetch_scalar(con, count_query(table_name, "duckdb"))
             )
 
         # --- SQL aggregated validation (single query, per-rule isolation on failure) ---
@@ -193,8 +207,9 @@ def _bifurcate(
     (NULL counts as failing), so flagged rows per rule match the rule's fail
     count; every row lands in exactly one of good/bad.
     """
-    fail_selects: List[str] = []
-    structs: List[str] = []
+    source = table_expr(table_name, "duckdb")
+    fail_selects: List[exp.Expression] = []
+    structs: List[exp.Expression] = []
     timestamp = datetime.now(timezone.utc).isoformat()
 
     for rule, result in _pair_results_with_rules(rules, results):
@@ -216,7 +231,7 @@ def _bifurcate(
             )
 
         flag = f"__sumeh_fail_{len(fail_selects)}"
-        fail_selects.append(f"{fail_cond.sql(dialect='duckdb')} AS {flag}")
+        fail_selects.append(exp.alias_(fail_cond, flag))
         values = (
             result.rule_id,
             result.check_type,
@@ -231,23 +246,37 @@ def _bifurcate(
             f"{name}: {_sql_str(value)}"
             for name, value in zip(_ERROR_FIELDS, values, strict=True)
         )
-        structs.append(f"CASE WHEN {flag} THEN {{{struct}}} END")
+        structs.append(
+            sqlglot.parse_one(
+                f"CASE WHEN {exp.column(flag).sql(dialect='duckdb')} THEN {{{struct}}} END",
+                read="duckdb",
+            )
+        )
 
-    columns = [row[0] for row in con.execute(f"DESCRIBE {table_name}").fetchall()]
-    exclude = " EXCLUDE (_dq_errors)" if "_dq_errors" in columns else ""
+    describe = exp.Describe(this=source.copy()).sql(dialect="duckdb")
+    columns = [row[0] for row in con.execute(describe).fetchall()]
+    star = exp.Star()
+    if "_dq_errors" in columns:
+        star.set("except", [exp.column("_dq_errors")])
 
     if structs:
-        errors = f"list_filter([{', '.join(structs)}], x -> x IS NOT NULL)"
-        sql = (
-            f"SELECT * EXCLUDE ({', '.join(f'__sumeh_fail_{i}' for i in range(len(structs)))}),"
-            f" {errors} AS _dq_errors FROM ("
-            f"SELECT *{exclude}, {', '.join(fail_selects)} FROM {table_name})"
+        errors = exp.func(
+            "list_filter",
+            exp.Array(expressions=structs),
+            exp.Lambda(
+                this=exp.not_(exp.Is(this=exp.column("x"), expression=exp.null())),
+                expressions=[exp.to_identifier("x")],
+            ),
         )
+        inner = exp.select(star, *fail_selects).from_(source)
+        flags = [exp.column(f"__sumeh_fail_{i}") for i in range(len(structs))]
+        query = exp.select(
+            exp.Star(**{"except": flags}), exp.alias_(errors, "_dq_errors")
+        ).from_(inner.subquery())
     else:
-        sql = (
-            f"SELECT *{exclude}, CAST([] AS {_ERROR_STRUCT_TYPE}[]) AS _dq_errors "
-            f"FROM {table_name}"
-        )
+        empty = sqlglot.parse_one(f"CAST([] AS {_ERROR_STRUCT_TYPE}[])", read="duckdb")
+        query = exp.select(star, exp.alias_(empty, "_dq_errors")).from_(source)
+    sql = query.sql(dialect="duckdb")
 
     validated = con.execute(sql).df()
     validated["_dq_errors"] = [
