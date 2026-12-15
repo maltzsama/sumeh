@@ -346,7 +346,7 @@ class TestValidateResults:
 
     def test_aggregation_pass(self):
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         rule_id = f"{rule.check_type}:{rule.field}"
         results = validate_results((40.0,), [rule_id], [rule], total_rows=100)
@@ -354,7 +354,7 @@ class TestValidateResults:
 
     def test_aggregation_fail(self):
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         rule_id = f"{rule.check_type}:{rule.field}"
         results = validate_results((35.0,), [rule_id], [rule], total_rows=100)
@@ -468,7 +468,7 @@ class TestDuckDBValidate:
         df = pd.DataFrame({"age": [20, 30, 40, 50, 60]})
         rules = [
             RuleDefinition(
-                field="age", check_type="has_mean", value=40.0, threshold=0.0
+                field="age", check_type="has_mean", value=40.0, tolerance=0.0
             )
         ]
         report = validate(df, rules)

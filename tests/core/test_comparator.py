@@ -258,7 +258,7 @@ class TestAggregationConstraint:
     def test_pass_exact_match(self):
         metric = make_metric(value=40.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.status == ValidationStatus.PASS
@@ -266,7 +266,7 @@ class TestAggregationConstraint:
     def test_fail_exact_mismatch(self):
         metric = make_metric(value=35.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.status == ValidationStatus.FAIL
@@ -274,7 +274,7 @@ class TestAggregationConstraint:
     def test_pass_within_tolerance(self):
         metric = make_metric(value=41.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.05
+            field="age", check_type="has_mean", value=40.0, tolerance=0.05
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.status == ValidationStatus.PASS
@@ -282,7 +282,7 @@ class TestAggregationConstraint:
     def test_fail_outside_tolerance(self):
         metric = make_metric(value=50.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.05
+            field="age", check_type="has_mean", value=40.0, tolerance=0.05
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.status == ValidationStatus.FAIL
@@ -290,7 +290,7 @@ class TestAggregationConstraint:
     def test_fail_message_includes_expected_and_actual(self):
         metric = make_metric(value=50.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert "40" in result.message
@@ -299,7 +299,7 @@ class TestAggregationConstraint:
     def test_level_is_table(self):
         metric = make_metric(value=40.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.level == ValidationLevel.TABLE
@@ -307,7 +307,7 @@ class TestAggregationConstraint:
     def test_pass_rate_is_one_on_pass(self):
         metric = make_metric(value=40.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.pass_rate == pytest.approx(1.0)
@@ -315,7 +315,7 @@ class TestAggregationConstraint:
     def test_pass_rate_is_zero_on_fail(self):
         metric = make_metric(value=10.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.pass_rate == pytest.approx(0.0)
@@ -323,7 +323,7 @@ class TestAggregationConstraint:
     def test_violating_row_ids_always_empty(self):
         metric = make_metric(value=10.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.0
+            field="age", check_type="has_mean", value=40.0, tolerance=0.0
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.violating_row_ids == []
@@ -331,8 +331,87 @@ class TestAggregationConstraint:
     def test_expected_and_actual_values_preserved(self):
         metric = make_metric(value=35.0, metric_type="mean", field="age")
         rule = RuleDefinition(
-            field="age", check_type="has_mean", value=40.0, threshold=0.05
+            field="age", check_type="has_mean", value=40.0, tolerance=0.05
         )
         result = AggregationConstraint.check(metric, rule)
         assert result.expected_value == pytest.approx(40.0)
         assert result.actual_value == pytest.approx(35.0)
+
+
+# AggregationConstraint: tolerance semantics (issue #7)
+
+
+def _agg(actual, expected, **kw):
+    metric = make_metric(value=actual, metric_type="mean", field="x")
+    rule = RuleDefinition(field="x", check_type="has_mean", value=expected, **kw)
+    return AggregationConstraint.check(metric, rule)
+
+
+class TestAggregationTolerance:
+
+    def test_default_is_exact_not_100_percent(self):
+        assert _agg(3.25, 1000.0).status == ValidationStatus.FAIL
+        assert _agg(3.25, 3.25).status == ValidationStatus.PASS
+
+    def test_default_exact_tolerates_float_noise_only(self):
+        assert _agg(0.1 + 0.2, 0.3).status == ValidationStatus.PASS
+        assert _agg(3.25, 3.0).status == ValidationStatus.FAIL
+
+    def test_relative_tolerance(self):
+        assert _agg(3.25, 3.0, tolerance=0.1).status == ValidationStatus.PASS
+        assert _agg(3.25, 3.0, tolerance=0.05).status == ValidationStatus.FAIL
+
+    def test_negative_expected_uses_abs_divisor(self):
+        assert _agg(13.0, -13.0).status == ValidationStatus.FAIL
+        assert _agg(13.0, -13.0, tolerance=0.1).status == ValidationStatus.FAIL
+        assert _agg(-13.0, -13.0).status == ValidationStatus.PASS
+        assert _agg(-12.0, -13.0, tolerance=0.1).status == ValidationStatus.PASS
+
+    def test_expected_zero_exact(self):
+        assert _agg(0.0, 0).status == ValidationStatus.PASS
+        assert _agg(0.5, 0).status == ValidationStatus.FAIL
+
+    def test_expected_zero_uses_absolute_tolerance(self):
+        assert _agg(0.05, 0, tolerance=0.1).status == ValidationStatus.PASS
+        assert _agg(-0.5, 0, tolerance=0.1).status == ValidationStatus.FAIL
+
+    @pytest.mark.parametrize("actual", [None, float("nan")])
+    def test_null_or_nan_actual_fails(self, actual):
+        result = _agg(actual, 3.0, tolerance=0.5)
+        assert result.status == ValidationStatus.FAIL
+        assert "NULL/NaN" in result.message
+        assert "3.0" in result.message
+
+    @pytest.mark.parametrize("expected", [None, "abc", [1, 2], True])
+    def test_missing_or_non_numeric_expected_is_error(self, expected):
+        result = _agg(3.0, expected)
+        assert result.status == ValidationStatus.ERROR
+        assert "Expected value" in result.message
+
+    def test_negative_tolerance_is_error(self):
+        result = _agg(3.0, 3.0, tolerance=-0.1)
+        assert result.status == ValidationStatus.ERROR
+        assert "tolerance" in result.message
+
+    def test_deprecated_threshold_path_warns_and_works(self):
+        with pytest.warns(DeprecationWarning, match="use tolerance="):
+            result = _agg(3.25, 3.0, threshold=0.1)
+        assert result.status == ValidationStatus.PASS
+        assert result.metadata["tolerance"] == 0.1
+
+    def test_explicit_tolerance_wins_and_does_not_warn(self, recwarn):
+        result = _agg(3.25, 3.0, threshold=0.5, tolerance=0.01)
+        assert result.status == ValidationStatus.FAIL
+        assert not [w for w in recwarn if w.category is DeprecationWarning]
+
+    def test_default_threshold_does_not_warn(self, recwarn):
+        _agg(3.0, 3.0)
+        assert not [w for w in recwarn if w.category is DeprecationWarning]
+
+    def test_metadata_and_message_report_tolerance(self):
+        result = _agg(50.0, 40.0, tolerance=0.05)
+        assert result.metadata["tolerance"] == 0.05
+        assert result.expected_value == 40.0
+        assert "40.0" in result.message
+        assert "50.0" in result.message
+        assert "0.05" in result.message

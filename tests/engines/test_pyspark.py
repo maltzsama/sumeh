@@ -320,7 +320,7 @@ class TestAggregation:
                 field="age",
                 check_type="has_mean",
                 value=29.4,
-                threshold=0.1,
+                tolerance=0.1,
             )
         ]
         report = validate(df_basic, rules)
@@ -328,14 +328,14 @@ class TestAggregation:
 
     def test_has_min(self, df_basic):
         rules = [
-            RuleDefinition(field="age", check_type="has_min", value=17, threshold=0.0)
+            RuleDefinition(field="age", check_type="has_min", value=17, tolerance=0.0)
         ]
         report = validate(df_basic, rules)
         assert report.results[0].status == ValidationStatus.PASS
 
     def test_has_max(self, df_basic):
         rules = [
-            RuleDefinition(field="age", check_type="has_max", value=40, threshold=0.0)
+            RuleDefinition(field="age", check_type="has_max", value=40, tolerance=0.0)
         ]
         report = validate(df_basic, rules)
         assert report.results[0].status == ValidationStatus.PASS
@@ -343,7 +343,7 @@ class TestAggregation:
     def test_has_cardinality(self, df_basic):
         rules = [
             RuleDefinition(
-                field="status", check_type="has_cardinality", value=3, threshold=0.0
+                field="status", check_type="has_cardinality", value=3, tolerance=0.0
             )
         ]
         report = validate(df_basic, rules)
@@ -410,7 +410,7 @@ class TestValidationReport:
         """Table-level rules don't affect row bifurcation."""
         rules = [
             RuleDefinition(
-                field="age", check_type="has_mean", value=29.4, threshold=0.1
+                field="age", check_type="has_mean", value=29.4, tolerance=0.1
             ),
         ]
         report = validate(df_basic, rules)

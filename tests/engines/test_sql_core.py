@@ -498,8 +498,8 @@ class TestValidateResultsRuleMapping:
 
         df = pd.DataFrame({"x": [2.0, 3.0, 3.5, 4.5]})  # mean 3.25
         rules = [
-            RuleDefinition(field="x", check_type="has_mean", value=3.25, threshold=0.0),
-            RuleDefinition(field="x", check_type="has_mean", value=1000, threshold=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=3.25, tolerance=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=1000, tolerance=0.0),
         ]
         report = duck_validate(df, rules)
         assert [r.status.value for r in report.results] == ["PASS", "FAIL"]
@@ -524,8 +524,8 @@ class TestValidateResultsRuleMapping:
         )
         rules = [
             RuleDefinition(field="x", check_type="has_max", value=1),
-            RuleDefinition(field="x", check_type="has_mean", value=3.0, threshold=0.0),
-            RuleDefinition(field="x", check_type="has_mean", value=9.0, threshold=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=3.0, tolerance=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=9.0, tolerance=0.0),
         ]
         sql, ids = compile_rules_to_sql(rules, "t", dialect="duckdb")
         assert len(ids) == 2
@@ -554,7 +554,7 @@ class TestValidateResultsRounding:
         from sumeh.engines.sql_core.validator import validate_results
 
         rules = [
-            RuleDefinition(field="x", check_type="has_sum", value=0, threshold=0.0)
+            RuleDefinition(field="x", check_type="has_sum", value=0, tolerance=0.0)
         ]
         res = validate_results((None,), ["r"], rules, total_rows=0)
         assert res[0].status.value == "FAIL"
