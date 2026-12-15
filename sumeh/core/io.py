@@ -60,7 +60,9 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
         elif suffix in [".parquet", ".pq"]:
             return pl.read_parquet(filepath)
         elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return pl.read_json(filepath)
+            if suffix == ".json":
+                return pl.read_json(filepath)
+            return pl.read_ndjson(filepath)
         elif suffix in [".xlsx", ".xls"]:
             return pl.read_excel(filepath)
         else:
@@ -74,7 +76,7 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
         elif suffix in [".parquet", ".pq"]:
             return dd.read_parquet(filepath)
         elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return dd.read_json(filepath)
+            return dd.read_json(filepath, lines=(suffix != ".json"))
         else:
             raise ValueError(f"Dask doesn't support {suffix}")
 
@@ -100,9 +102,13 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
         elif suffix in [".parquet", ".pq"]:
             df.to_parquet(filepath, index=False)
         elif suffix == ".json":
+            df.to_json(filepath, orient="records")
+        elif suffix in [".jsonl", ".ndjson"]:
             df.to_json(filepath, orient="records", lines=True)
         elif suffix in [".xlsx", ".xls"]:
             df.to_excel(filepath, index=False)
+        else:
+            raise ValueError(f"Unsupported file type for pandas: {suffix}")
 
     elif engine == "polars":
         if suffix == ".csv":
@@ -111,11 +117,20 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
             df.write_parquet(filepath)
         elif suffix == ".json":
             df.write_json(filepath)
+        elif suffix in [".jsonl", ".ndjson"]:
+            df.write_ndjson(filepath)
         elif suffix in [".xlsx", ".xls"]:
             df.write_excel(filepath)
+        else:
+            raise ValueError(f"Unsupported file type for polars: {suffix}")
 
     elif engine == "dask":
         if suffix == ".csv":
             df.to_csv(filepath, index=False, single_file=True)
         elif suffix in [".parquet", ".pq"]:
             df.to_parquet(filepath)
+        else:
+            raise ValueError(f"Dask doesn't support saving {suffix}")
+
+    else:
+        raise ValueError(f"Unknown engine: {engine}")
