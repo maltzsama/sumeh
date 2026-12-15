@@ -19,6 +19,16 @@ from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 
+_AGGREGATIONS = (
+    "has_min",
+    "has_max",
+    "has_sum",
+    "has_mean",
+    "has_std",
+    "has_cardinality",
+)
+
+
 def validate(
     ds, rules: List[RuleDefinition], baseline_provider=None
 ) -> ValidationReport:
@@ -99,7 +109,7 @@ def validate(
                     affected_row_ids=[],
                     metadata={"null_count": null_count, "total_count": total_rows},
                 )
-            elif rule.check_type.startswith("has_"):
+            elif rule.check_type in _AGGREGATIONS:
                 # Aggregation - raw_val is the metric value
                 metric_value = float(raw_val)
                 metric_obj = MetricResult(

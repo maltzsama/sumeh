@@ -272,8 +272,8 @@ class TestPatternAnalyzer:
             field="name", check_type="has_pattern", value=r"^[a-z]{4,}$"
         )
         result = PatternAnalyzer.analyze(ds_basic, rule)
-        # None→"None" fails pattern, "" fails, "bob" (3 chars) fails → 3 failures
-        assert result == 3
+        # None passes (missing values are ignored), "" and "bob" fail
+        assert result == 2
 
 
 class TestLegitAnalyzer:
