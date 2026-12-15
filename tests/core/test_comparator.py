@@ -402,11 +402,11 @@ class TestAggregationTolerance:
     def test_explicit_tolerance_wins_and_does_not_warn(self, recwarn):
         result = _agg(3.25, 3.0, threshold=0.5, tolerance=0.01)
         assert result.status == ValidationStatus.FAIL
-        assert not [w for w in recwarn if w.category is DeprecationWarning]
+        assert not [w for w in recwarn if "tolerance" in str(w.message)]
 
     def test_default_threshold_does_not_warn(self, recwarn):
         _agg(3.0, 3.0)
-        assert not [w for w in recwarn if w.category is DeprecationWarning]
+        assert not [w for w in recwarn if "tolerance" in str(w.message)]
 
     def test_metadata_and_message_report_tolerance(self):
         result = _agg(50.0, 40.0, tolerance=0.05)

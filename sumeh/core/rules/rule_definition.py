@@ -5,6 +5,7 @@ Combines original RuleDef features with metadata preservation.
 """
 
 import ast
+import math
 import re
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, date
@@ -63,7 +64,7 @@ class RuleDefinition:
         self.field = self._parse_field(self.field)
 
         # NaN (e.g. an empty column read through pandas) means "not set"
-        if isinstance(self.tolerance, float) and self.tolerance != self.tolerance:
+        if isinstance(self.tolerance, float) and math.isnan(self.tolerance):
             self.tolerance = None
 
         rule_def = RuleRegistry.get_rule(self.check_type)
@@ -177,9 +178,9 @@ class RuleDefinition:
             raise ValueError(
                 f"Invalid tolerance {raw!r}: must be a number >= 0"
             ) from None
-        if value != value:
+        if math.isnan(value):
             return None
-        if value < 0 or value in (float("inf"),):
+        if value < 0 or math.isinf(value):
             raise ValueError(f"Invalid tolerance {raw!r}: must be a number >= 0")
         return value
 

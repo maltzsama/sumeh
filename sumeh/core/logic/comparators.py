@@ -272,7 +272,7 @@ class AggregationConstraint:
         if rule.tolerance is not None:
             return float(rule.tolerance)
         threshold = rule.threshold
-        if threshold is not None and threshold != 1.0:
+        if threshold is not None and not math.isclose(threshold, 1.0):
             warnings.warn(
                 "using threshold as tolerance for table-level rules is "
                 "deprecated; use tolerance=",
