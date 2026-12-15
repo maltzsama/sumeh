@@ -13,11 +13,17 @@ class ValidationLevel(Enum):
 
 
 class ValidationStatus(Enum):
-    """Validation status: PASS, FAIL, or ERROR."""
+    """Validation status: PASS, FAIL, ERROR, or SKIPPED.
+
+    SKIPPED means the rule was deliberately not executed (``execute=False``).
+    It is excluded from pass-rate computation. A rule that could not run
+    (unsupported check type, engine failure) is ERROR, never SKIPPED.
+    """
 
     PASS = "PASS"
     FAIL = "FAIL"
     ERROR = "ERROR"
+    SKIPPED = "SKIPPED"
 
 
 @dataclass
@@ -125,11 +131,28 @@ class ValidationReport:
         return [r for r in self.results if r.status == ValidationStatus.ERROR]
 
     @property
+    def skipped(self) -> List[ValidationResult]:
+        """Get all skipped validations (rules with ``execute=False``)."""
+        return [r for r in self.results if r.status == ValidationStatus.SKIPPED]
+
+    @property
     def pass_rate(self) -> float:
-        """Overall pass rate across all validations."""
-        if not self.results:
-            return 1.0
-        return len(self.passed) / len(self.results)
+        """
+        Overall pass rate across executed validations.
+
+        SKIPPED results are excluded from numerator and denominator. When no
+        rule was executed the rate is 1.0, unless the whole run crashed
+        (``error_message`` is set), in which case it is 0.0.
+        """
+        executed = [r for r in self.results if r.status != ValidationStatus.SKIPPED]
+        if not executed:
+            return 0.0 if self.error_message else 1.0
+        return len(self.passed) / len(executed)
+
+    @property
+    def ok(self) -> bool:
+        """True iff the run did not crash and has no FAIL or ERROR results."""
+        return self.error_message is None and not self.failed and not self.errors
 
     @property
     def df(self):
@@ -238,7 +261,10 @@ class ValidationReport:
             "passed": len(self.passed),
             "failed": len(self.failed),
             "errors": len(self.errors),
+            "skipped": len(self.skipped),
             "pass_rate": self.pass_rate,
+            "ok": self.ok,
+            "error_message": self.error_message,
             "validations": [
                 {
                     "rule_id": r.rule_id,
@@ -267,11 +293,14 @@ class ValidationReport:
         return self.split()[1]
 
     def __repr__(self):
+        error = f", error={self.error_message!r}" if self.error_message else ""
         return (
             f"ValidationReport("
             f"{len(self.results)} rules, "
             f"{len(self.failed)} failed, "
-            f"pass_rate={self.pass_rate:.2%})"
+            f"{len(self.errors)} errors, "
+            f"{len(self.skipped)} skipped, "
+            f"pass_rate={self.pass_rate:.2%}{error})"
         )
 
     def __len__(self):
