@@ -5,10 +5,37 @@ Sumeh Core Utilities.
 Engine detection and capability checking for cross-engine support.
 """
 
-from typing import Any, Dict, List
+import ast
+import importlib
+import json
+from functools import lru_cache
+from typing import Any, Dict, List, Tuple
 
 
 # Engine Detection & Capabilities
+
+# Single source of truth: engine name -> module that may expose CAPABILITIES.
+_ENGINE_MODULES: Dict[str, str] = {
+    name: f"sumeh.engines.{name}"
+    for name in (
+        "pandas",
+        "polars",
+        "pyspark",
+        "dask",
+        "pyflink",
+        "ray",
+        "duckdb",
+        "bigquery",
+        "snowflake",
+        "redshift",
+        "athena",
+        "trino",
+        "doris",
+        "sql_core",
+    )
+}
+
+
 def detect_engine(df: Any, **context) -> str:
     """
     Detect DataFrame engine type.
@@ -46,7 +73,7 @@ def detect_engine(df: Any, **context) -> str:
         return "pyflink"
 
     # Ray
-    if "ray" in mod.lower() or "dataset" in class_name.lower():
+    if mod == "ray" or mod.startswith("ray."):
         return "ray"
 
     # Dask
@@ -92,31 +119,7 @@ def has_capability(engine_name: str, capability: str) -> bool:
         >>> has_capability('pyflink', 'profiling')
         False
     """
-    try:
-        # Dynamic import to avoid circular dependencies
-        if engine_name == "pandas":
-            from sumeh.engines.pandas import CAPABILITIES
-        elif engine_name == "polars":
-            from sumeh.engines.polars import CAPABILITIES
-        elif engine_name == "pyspark":
-            from sumeh.engines.pyspark import CAPABILITIES
-        elif engine_name == "dask":
-            from sumeh.engines.dask import CAPABILITIES
-        elif engine_name == "pyflink":
-            from sumeh.engines.pyflink import CAPABILITIES
-        elif engine_name == "ray":
-            from sumeh.engines.ray import CAPABILITIES
-        elif engine_name == "duckdb":
-            from sumeh.engines.duckdb import CAPABILITIES
-        elif engine_name == "bigquery":
-            from sumeh.engines.bigquery import CAPABILITIES
-        else:
-            return False
-
-        return CAPABILITIES.get(capability, False)
-
-    except (ImportError, AttributeError):
-        return False
+    return bool(get_capabilities(engine_name).get(capability, False))
 
 
 def get_capabilities(engine_name: str) -> Dict[str, bool]:
@@ -133,30 +136,14 @@ def get_capabilities(engine_name: str) -> Dict[str, bool]:
         >>> get_capabilities('pyspark')
         {'schema_validation': True, 'profiling': True, ...}
     """
-    try:
-        if engine_name == "pandas":
-            from sumeh.engines.pandas import CAPABILITIES
-        elif engine_name == "polars":
-            from sumeh.engines.polars import CAPABILITIES
-        elif engine_name == "pyspark":
-            from sumeh.engines.pyspark import CAPABILITIES
-        elif engine_name == "dask":
-            from sumeh.engines.dask import CAPABILITIES
-        elif engine_name == "pyflink":
-            from sumeh.engines.pyflink import CAPABILITIES
-        elif engine_name == "ray":
-            from sumeh.engines.ray import CAPABILITIES
-        elif engine_name == "duckdb":
-            from sumeh.engines.duckdb import CAPABILITIES
-        elif engine_name == "bigquery":
-            from sumeh.engines.bigquery import CAPABILITIES
-        else:
-            return {}
-
-        return dict(CAPABILITIES)
-
-    except (ImportError, AttributeError):
+    module_name = _ENGINE_MODULES.get(engine_name)
+    if module_name is None:
         return {}
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError:
+        return {}
+    return dict(getattr(module, "CAPABILITIES", {}) or {})
 
 
 def require_capability(df: Any, capability: str, feature_name: str = "This feature"):
@@ -202,14 +189,31 @@ def list_engines_with_capability(capability: str) -> List[str]:
         >>> list_engines_with_capability('profiling')
         ['pandas', 'polars', 'pyspark', 'dask', 'ray', 'duckdb']
     """
-    all_engines = [
-        "pandas",
-        "polars",
-        "pyspark",
-        "dask",
-        "pyflink",
-        "ray",
-        "duckdb",
-        "bigquery",
-    ]
-    return [eng for eng in all_engines if has_capability(eng, capability)]
+    return [eng for eng in _ENGINE_MODULES if has_capability(eng, capability)]
+
+
+@lru_cache(maxsize=256)
+def parse_literal_collection(text: str) -> Tuple[Any, ...]:
+    """
+    Safely parse a string such as ``"['a', 'b']"`` into a tuple of values.
+
+    Uses ``ast.literal_eval`` (falling back to ``json.loads``), so arbitrary
+    expressions are never executed. Results are cached per distinct string.
+
+    Raises:
+        ValueError: If the text is not a literal list, tuple or set.
+    """
+    try:
+        parsed = ast.literal_eval(text)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        try:
+            parsed = json.loads(text)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(
+                f"Expected a literal list/tuple/set, got unparseable value: {text!r}"
+            ) from exc
+    if not isinstance(parsed, (list, tuple, set, frozenset)):
+        raise ValueError(
+            f"Expected a list/tuple/set, got {type(parsed).__name__}: {text!r}"
+        )
+    return tuple(parsed)

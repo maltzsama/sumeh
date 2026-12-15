@@ -10,6 +10,7 @@ from datetime import datetime, date, timedelta
 
 from pyflink.table import DataTypes
 from pyflink.table.udf import udf
+from sumeh.core.utils import parse_literal_collection
 from sumeh.engines.pyflink.protocols import stream_validator
 
 # ============================================================================
@@ -168,7 +169,7 @@ def sumeh_check_in_list(value, allowed_values):
     if value is None:
         return None
     # allowed_values comes as string, parse it
-    allowed = eval(allowed_values)  # Convert "['a','b']" to list
+    allowed = parse_literal_collection(allowed_values)
     if value not in allowed:
         return f"not_in_list:{allowed_values}"
     return None
@@ -180,7 +181,7 @@ def sumeh_check_not_in_list(value, forbidden_values):
     """Check if value NOT in forbidden list."""
     if value is None:
         return None
-    forbidden = eval(forbidden_values)
+    forbidden = parse_literal_collection(forbidden_values)
     if value in forbidden:
         return f"in_forbidden_list:{forbidden_values}"
     return None

@@ -30,11 +30,17 @@ def validate(
 
     Returns ValidationReport with ValidatedPandasDataFrame wrapper.
     Use report.split() to get (good_df, bad_df).
+
+    A pre-existing ``_dq_errors`` column (e.g. when re-validating the output
+    of a previous run) is dropped from the result: errors are always
+    recomputed from the given rules.
     """
     start_time = time.time()
 
     # Ensure strict integer index for performance and alignment
     df = df.copy().reset_index(drop=True)
+    if "_dq_errors" in df.columns:
+        df = df.drop(columns="_dq_errors")
 
     row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
     table_rules = [r for r in rules if r.is_applicable_for_level("TABLE")]

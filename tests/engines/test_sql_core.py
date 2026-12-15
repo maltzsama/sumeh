@@ -488,3 +488,74 @@ def test_manifest_sql_engines_have_analyzer(rule):
             f"'{rule['check_type']}' declares SQL engine support in manifest.json "
             f"but has no entry in sql_core/registry.py"
         )
+
+
+class TestValidateResultsRuleMapping:
+    def test_same_check_type_and_field_judged_independently(self):
+        import pandas as pd
+
+        from sumeh.engines.duckdb.engine import validate as duck_validate
+
+        df = pd.DataFrame({"x": [2.0, 3.0, 3.5, 4.5]})  # mean 3.25
+        rules = [
+            RuleDefinition(field="x", check_type="has_mean", value=3.25, threshold=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=1000, threshold=0.0),
+        ]
+        report = duck_validate(df, rules)
+        assert [r.status.value for r in report.results] == ["PASS", "FAIL"]
+
+    def test_uncompiled_rules_do_not_shift_positions(self, monkeypatch):
+        import sumeh.engines.sql_core.compiler as compiler
+        import sumeh.engines.sql_core.validator as validator
+        from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+        from sumeh.engines.sql_core.validator import validate_results
+
+        real = compiler.get_analyzer
+        # Pretend the first rule has no analyzer.
+        monkeypatch.setattr(
+            compiler,
+            "get_analyzer",
+            lambda ct: None if ct == "has_max" else real(ct),
+        )
+        monkeypatch.setattr(
+            validator,
+            "get_analyzer",
+            lambda ct: None if ct == "has_max" else real(ct),
+        )
+        rules = [
+            RuleDefinition(field="x", check_type="has_max", value=1),
+            RuleDefinition(field="x", check_type="has_mean", value=3.0, threshold=0.0),
+            RuleDefinition(field="x", check_type="has_mean", value=9.0, threshold=0.0),
+        ]
+        sql, ids = compile_rules_to_sql(rules, "t", dialect="duckdb")
+        assert len(ids) == 2
+        res = validate_results((3.0, 3.0), ids, rules, total_rows=3)
+        assert [r.status.value for r in res] == ["PASS", "FAIL"]
+
+
+class TestValidateResultsRounding:
+    def test_fail_count_is_rounded_not_truncated(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        # 0.9 -> 10 * (1 - 0.9) = 0.99999... must round to 1, not truncate to 0
+        res = validate_results((0.9,), ["r"], rules, total_rows=10)
+        assert res[0].metadata["fail_count"] == 1
+
+    def test_null_row_rate_on_empty_table_passes(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        res = validate_results((None,), ["r"], rules, total_rows=0)
+        assert res[0].status.value == "PASS"
+        assert res[0].pass_rate == 1.0
+
+    def test_null_aggregate_fails_with_message(self):
+        from sumeh.engines.sql_core.validator import validate_results
+
+        rules = [
+            RuleDefinition(field="x", check_type="has_sum", value=0, threshold=0.0)
+        ]
+        res = validate_results((None,), ["r"], rules, total_rows=0)
+        assert res[0].status.value == "FAIL"
+        assert "NULL" in res[0].message

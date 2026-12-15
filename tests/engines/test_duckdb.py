@@ -360,9 +360,9 @@ class TestValidateResults:
         results = validate_results((35.0,), [rule_id], [rule], total_rows=100)
         assert results[0].status == ValidationStatus.FAIL
 
-    def test_unknown_rule_id_skipped(self):
+    def test_no_rule_ids_yields_no_results(self):
         rule = self._make_rule()
-        results = validate_results((1.0,), ["nonexistent_id"], [rule], total_rows=100)
+        results = validate_results((), [], [rule], total_rows=100)
         assert len(results) == 0
 
     def test_none_value_handled(self):

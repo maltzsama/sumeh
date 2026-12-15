@@ -30,6 +30,57 @@ class OutputFormat(str, Enum):
     summary = "summary"
 
 
+def _cheap_row_count(df, engine: str) -> Optional[int]:
+    """Row count for in-memory frames only; dask/spark would trigger a full job."""
+    if engine in ("dask", "pyspark"):
+        return None
+    try:
+        return len(df)
+    except TypeError:
+        return None
+
+
+def _print_rows(prefix: str, df, engine: str) -> None:
+    count = _cheap_row_count(df, engine)
+    if count is None:
+        console.print(f"✓ {prefix}")
+    else:
+        console.print(f"✓ {prefix} {count:,} rows")
+
+
+def _print_report(report, format: OutputFormat) -> None:
+    if format == OutputFormat.summary:
+        print_summary(report)
+    elif format == OutputFormat.table:
+        print_table(report)
+    elif format == OutputFormat.json:
+        import json
+        from rich import print as rprint
+
+        rprint(json.dumps(report.summary(), indent=2))
+
+
+def _save_outputs(
+    report, output: Optional[Path], quarantine: Optional[Path], engine: str
+) -> None:
+    if not (output or quarantine):
+        return
+
+    from sumeh.core.io import save_data
+
+    good_df, bad_df = report.split()
+
+    if output:
+        console.print(f"💾 Saving clean data: [cyan]{output}[/cyan]")
+        save_data(good_df, output, engine=engine)
+        _print_rows("Saved", good_df, engine)
+
+    if quarantine:
+        console.print(f"💾 Saving quarantine: [cyan]{quarantine}[/cyan]")
+        save_data(bad_df, quarantine, engine=engine)
+        _print_rows("Saved", bad_df, engine)
+
+
 def validate(
     data_file: Path = typer.Argument(
         ..., exists=True, help="Data file (CSV, Parquet, JSON)"
@@ -61,14 +112,14 @@ def validate(
     """
     try:
         # Import modules
-        from sumeh.core.io import load_data, save_data
+        from sumeh.core.io import load_data
         from sumeh.config.csv import load_rules_csv
         import sumeh
 
         # Load data
         console.print(f"📂 Loading data: [cyan]{data_file}[/cyan]")
         df = load_data(data_file, engine=engine.value)
-        console.print(f"✓ Loaded {len(df):,} rows")
+        _print_rows("Loaded", df, engine.value)
 
         # Load rules
         console.print(f"📋 Loading rules: [cyan]{rules_file}[/cyan]")
@@ -80,37 +131,22 @@ def validate(
 
         # Validate
         console.print("🔍 Running validation...")
-        report = engine_module.validate(df, rules)
+        if engine == Engine.duckdb:
+            report = engine_module.validate(
+                df, rules, bifurcate=bool(output or quarantine)
+            )
+        else:
+            report = engine_module.validate(df, rules)
 
-        # Print report
-        if format == OutputFormat.summary:
-            print_summary(report)
-        elif format == OutputFormat.table:
-            print_table(report)
-        elif format == OutputFormat.json:
-            import json
-            from rich import print as rprint
-
-            rprint(json.dumps(report.summary(), indent=2))
-
-        # Save outputs
-        if output or quarantine:
-            good_df, bad_df = report.split()
-
-            if output:
-                console.print(f"💾 Saving clean data: [cyan]{output}[/cyan]")
-                save_data(good_df, output, engine=engine.value)
-                console.print(f"✓ Saved {len(good_df):,} rows")
-
-            if quarantine:
-                console.print(f"💾 Saving quarantine: [cyan]{quarantine}[/cyan]")
-                save_data(bad_df, quarantine, engine=engine.value)
-                console.print(f"✓ Saved {len(bad_df):,} rows")
+        _print_report(report, format)
+        _save_outputs(report, output, quarantine, engine.value)
 
         # Exit code
         if fail_on_error and report.pass_rate < 1.0:
             raise typer.Exit(code=1)
 
+    except typer.Exit:
+        raise
     except Exception as e:
         console.print(f"[red]❌ Error: {e}[/red]")
         raise typer.Exit(code=1) from e
