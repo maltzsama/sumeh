@@ -18,6 +18,7 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
+from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pyspark.dataframe import ValidatedSparkDataFrame
 from sumeh.engines.pyspark.registry import get_analyzer, get_constraint
@@ -46,8 +47,8 @@ def validate(
     error_schema = __get_error_schema()
     df = df.withColumn("_dq_errors", F.array().cast(ArrayType(error_schema)))
 
-    row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
-    table_rules = [r for r in rules if r.is_applicable_for_level("TABLE")]
+    runnable, skipped = split_skipped(rules)
+    row_rules, table_rules, order = partition_by_level(runnable)
 
     results = []
 
@@ -87,6 +88,8 @@ def validate(
     # Table-level validations
     if table_rules:
         results.extend(_validate_table_level(df, table_rules, baseline_provider))
+
+    results = merge_results(len(rules), results, skipped, order)
 
     execution_time_ms = (time.time() - start_time) * 1000
 

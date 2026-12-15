@@ -17,6 +17,7 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
+from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pandas.dataframe import ValidatedPandasDataFrame
 from sumeh.engines.pandas.registry import get_analyzer, get_constraint
@@ -42,8 +43,8 @@ def validate(
     if "_dq_errors" in df.columns:
         df = df.drop(columns="_dq_errors")
 
-    row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
-    table_rules = [r for r in rules if r.is_applicable_for_level("TABLE")]
+    runnable, skipped = split_skipped(rules)
+    row_rules, table_rules, order = partition_by_level(runnable)
 
     results = []
 
@@ -101,6 +102,8 @@ def validate(
     # 2. Table-Level Validations
     if table_rules:
         results.extend(_validate_table_level(df, table_rules, baseline_provider))
+
+    results = merge_results(len(rules), results, skipped, order)
 
     execution_time_ms = (time.time() - start_time) * 1000
 

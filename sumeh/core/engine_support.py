@@ -73,15 +73,37 @@ def split_skipped(
     return runnable, prebuilt
 
 
+def partition_by_level(
+    runnable: Sequence[RuleDefinition],
+) -> Tuple[List[RuleDefinition], List[RuleDefinition], List[int]]:
+    """
+    Split runnable rules into (row_rules, table_rules, order).
+
+    ``order`` maps each position of the row-then-table result sequence back to
+    the index in ``runnable``; pass it to :func:`merge_results`.
+    """
+    row_idx = [i for i, r in enumerate(runnable) if r.is_applicable_for_level("ROW")]
+    table_idx = [
+        i for i, r in enumerate(runnable) if r.is_applicable_for_level("TABLE")
+    ]
+    return (
+        [runnable[i] for i in row_idx],
+        [runnable[i] for i in table_idx],
+        row_idx + table_idx,
+    )
+
+
 def merge_results(
     total_rules: int,
     executed: Sequence[ValidationResult],
     prebuilt: Sequence[Tuple[int, ValidationResult]],
+    order: Optional[Sequence[int]] = None,
 ) -> List[ValidationResult]:
     """
     Interleave pre-built results with executed ones in input-rule order.
 
-    ``executed`` must hold one result per runnable rule, in runnable order.
+    ``executed`` must hold one result per runnable rule, in runnable order
+    (or in the order described by ``order``, see :func:`partition_by_level`).
     If it does not (an engine dropped or added results), the pre-built
     results are appended at the end instead.
     """
@@ -90,8 +112,14 @@ def merge_results(
     if len(executed) + len(prebuilt) != total_rules:
         return [*executed, *(r for _, r in prebuilt)]
 
+    if order is not None and len(order) == len(executed):
+        reordered: List[Optional[ValidationResult]] = [None] * len(executed)
+        for pos, runnable_idx in enumerate(order):
+            reordered[runnable_idx] = executed[pos]
+        executed = [r for r in reordered if r is not None]
+        if len(executed) != len(order):
+            return [*executed, *(r for _, r in prebuilt)]
+
     skipped_at = dict(prebuilt)
     it = iter(executed)
-    return [
-        skipped_at[i] if i in skipped_at else next(it) for i in range(total_rules)
-    ]
+    return [skipped_at[i] if i in skipped_at else next(it) for i in range(total_rules)]

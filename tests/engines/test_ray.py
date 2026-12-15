@@ -488,3 +488,19 @@ class TestRayEngineIntegration:
         ]
         report = ray_validate(ray_dataset, rules)
         assert len(report.results) == 3
+
+
+class TestRayExecuteFalse:
+    def test_execute_false_is_skipped(self, ds_basic):
+        from sumeh.engines.ray.engine import validate as ray_validate
+
+        rules = [
+            RuleDefinition(field="age", check_type="is_positive", execute=False),
+            RuleDefinition(field="id", check_type="is_complete"),
+        ]
+        report = ray_validate(ds_basic, rules)
+        assert [r.status for r in report.results] == [
+            ValidationStatus.SKIPPED,
+            ValidationStatus.PASS,
+        ]
+        assert report.pass_rate == 1.0
