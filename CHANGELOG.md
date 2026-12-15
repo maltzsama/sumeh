@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v3.3.0 (2026-12-15)
+
+### Bug Fixes
+
+- **duckdb**: Flag failing rows in bifurcation and keep NULL rows
+  ([`4792a27`](https://github.com/maltzsama/sumeh/commit/4792a279751818726685422f330404139f1e1701))
+
+- **pyspark**: Build _dq_errors from fail-condition columns
+  ([`50d7cb1`](https://github.com/maltzsama/sumeh/commit/50d7cb1873cd9c3844683bd46167aa30265b6fbb))
+
+### Features
+
+- **core**: Add stable rule ids and per-rule SQL filter
+  ([`536e1c7`](https://github.com/maltzsama/sumeh/commit/536e1c7e98bb02675d1def00d73157b4a7cf4757))
+
+### Testing
+
+- Add bifurcation invariants and cross-engine split tests
+  ([`5612012`](https://github.com/maltzsama/sumeh/commit/5612012dd83d279be6cc5198d884d5ddae500d28))
+
+
 ## v3.2.0 (2026-12-15)
 
 ### Bug Fixes
