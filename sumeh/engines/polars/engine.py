@@ -39,9 +39,11 @@ def validate(
     start_time = time.time()
     timestamp = datetime.utcnow().isoformat()
 
-    # 1. Add temporary row_id for join later if not exists
-    if "_row_id" not in df.columns:
-        df = df.with_row_index("_row_id")
+    # 1. Add a private temporary row index for the join (never a user column)
+    row_idx = "__sumeh_row_idx__"
+    while row_idx in df.columns:
+        row_idx += "_"
+    df = df.with_row_index(row_idx)
 
     row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
     table_rules = [r for r in rules if r.is_applicable_for_level("TABLE")]
@@ -74,25 +76,25 @@ def validate(
             # Expand to one record per violating row
             for rid in result.violating_row_ids:
                 record = base_payload.copy()
-                record["_row_id"] = rid
+                record[row_idx] = rid
                 all_errors.append(record)
 
     # 4. Join Errors back to DataFrame
     if all_errors:
-        # Schema for creation includes _row_id
-        creation_schema = {"_row_id": pl.UInt32, **ERROR_SCHEMA}
+        # Schema for creation includes the temporary row index
+        creation_schema = {row_idx: pl.UInt32, **ERROR_SCHEMA}
 
         errors_df = pl.from_dicts(all_errors, schema=creation_schema)
 
         # 4b. Group by row_id and collect into List[Struct]
         struct_cols = list(ERROR_SCHEMA.keys())
 
-        errors_agg = errors_df.group_by("_row_id").agg(
+        errors_agg = errors_df.group_by(row_idx).agg(
             pl.struct(struct_cols).alias("_dq_errors")
         )
 
         # 4c. Join back to main DF
-        df = df.join(errors_agg, on="_row_id", how="left")
+        df = df.join(errors_agg, on=row_idx, how="left")
 
         # 4d. Fill nulls safely
         dq_errors_dtype = errors_agg.schema["_dq_errors"]
@@ -113,8 +115,7 @@ def validate(
         results.extend(_validate_table_level(df, table_rules, baseline_provider))
 
     # Clean up
-    if "_row_id" in df.columns:
-        df = df.drop("_row_id")
+    df = df.drop(row_idx)
 
     execution_time_ms = (time.time() - start_time) * 1000
 

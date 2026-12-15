@@ -578,3 +578,14 @@ class TestPolarsValidate:
         rules = [RuleDefinition(field="user_id", check_type="is_unique")]
         report = validate(df_base, rules)
         assert "_row_id" not in report.df.columns
+
+
+class TestUserRowIdColumn:
+    def test_user_row_id_column_is_kept_and_errors_are_correct(self):
+        df = pl.DataFrame({"_row_id": [100, 200, 300], "x": [1, -1, 2]})
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        out = validate(df, rules).df
+        assert "_row_id" in out.columns
+        assert out["_row_id"].to_list() == [100, 200, 300]
+        assert [len(e) for e in out["_dq_errors"].to_list()] == [0, 1, 0]
+        assert not any(c.startswith("__sumeh_row_idx__") for c in out.columns)
