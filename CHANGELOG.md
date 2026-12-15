@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v3.4.1 (2026-12-15)
+
+### Bug Fixes
+
+- **bigquery**: Always backtick-quote table references
+  ([`8b17a2f`](https://github.com/maltzsama/sumeh/commit/8b17a2fea1d96e4ec64e68e2065ab489552bdf9f))
+
+- **sql**: Add sqlglot-based table identifier helper and use it in the compiler
+  ([`a01c5e8`](https://github.com/maltzsama/sumeh/commit/a01c5e877475e2194e74da7fcbc9007b14a996af))
+
+- **sql**: Build engine count and bifurcation queries as sqlglot ASTs
+  ([`c80c7e2`](https://github.com/maltzsama/sumeh/commit/c80c7e2ebebf44e7ba7a6dd9d94d6609a228f384))
+
+- **sql**: Render pyflink and DDL table names through sqlglot
+  ([`8a1f9b9`](https://github.com/maltzsama/sumeh/commit/8a1f9b9f805e5af1c59efc3fdabd74f9a005903d))
+
+### Testing
+
+- **sql**: Cover table identifier validation and rendering
+  ([`210d5b4`](https://github.com/maltzsama/sumeh/commit/210d5b471230357737836da04590815c5af8ebb1))
+
+
 ## v3.4.0 (2026-12-15)
 
 ### Bug Fixes
