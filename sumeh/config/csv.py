@@ -42,19 +42,8 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
         reader = csv.DictReader(f)
 
         for row in reader:
-            # Parse value (handle JSON strings)
-            value = row.get("value", "")
-            if value:
-                # Try to parse as JSON (lists, dicts)
-                import json
-
-                try:
-                    value = json.loads(value)
-                except Exception:
-                    # Keep as string
-                    pass
-            else:
-                value = None
+            # Same parser as RuleDefinition.from_dict (lists, numbers, dates)
+            value = RuleDefinition._parse_value(row.get("value"))
 
             # Parse threshold
             threshold = row.get("threshold", "1.0")
