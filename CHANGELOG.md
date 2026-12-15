@@ -2,6 +2,87 @@
 
 <!-- version list -->
 
+## v3.0.1 (2026-12-15)
+
+### Bug Fixes
+
+- **cli**: Support duckdb and pyspark engines in validate
+  ([#20](https://github.com/maltzsama/sumeh/pull/20),
+  [`34f40ce`](https://github.com/maltzsama/sumeh/commit/34f40ce624aa3f59ed20d3e6a80359f0c3f6f143))
+
+- **core**: Stricter engine detection and unified capability registry
+  ([#26](https://github.com/maltzsama/sumeh/pull/26),
+  [`715bdc2`](https://github.com/maltzsama/sumeh/commit/715bdc254c0d0ab6d93d72ac3adf99df23c67ddf))
+
+- **dask**: Treat has_pattern as a row-level rule
+  ([#10](https://github.com/maltzsama/sumeh/pull/10),
+  [`8e66664`](https://github.com/maltzsama/sumeh/commit/8e666645808a81599e184fc1e5801702003b178a))
+
+- **io**: Consistent ndjson/json handling and explicit errors on save
+  ([#24](https://github.com/maltzsama/sumeh/pull/24),
+  [`1c6be97`](https://github.com/maltzsama/sumeh/commit/1c6be979ce9025b6443c98368924990a6f06720e))
+
+- **pandas**: Allow re-validating a frame that already has _dq_errors
+  ([#17](https://github.com/maltzsama/sumeh/pull/17),
+  [`51089ee`](https://github.com/maltzsama/sumeh/commit/51089ee95ed8aeec5d43da40d8aa7d6902196439))
+
+- **pandas**: Do not stringify missing values in has_pattern
+  ([#15](https://github.com/maltzsama/sumeh/pull/15),
+  [`1939c2d`](https://github.com/maltzsama/sumeh/commit/1939c2d0f9fbfc6e497f9d09781ff24b114454a2))
+
+- **polars**: Use a private row index instead of the user _row_id column
+  ([#16](https://github.com/maltzsama/sumeh/pull/16),
+  [`6b924b5`](https://github.com/maltzsama/sumeh/commit/6b924b5c09a32f0b2da41097c7f2fb8f4be86943))
+
+- **pyflink**: Replace eval with a safe literal parser in membership UDFs
+  ([#18](https://github.com/maltzsama/sumeh/pull/18),
+  [`586e12d`](https://github.com/maltzsama/sumeh/commit/586e12dd7166c5b1f5b74f039b4d3ea0f1082bac))
+
+- **sql_core**: Map metrics to rules positionally
+  ([#11](https://github.com/maltzsama/sumeh/pull/11),
+  [`7685685`](https://github.com/maltzsama/sumeh/commit/7685685ca8ade0cdb95efa8f3e1a402c5760700e))
+
+- **sql_core**: Round fail count and handle NULL on empty table
+  ([#21](https://github.com/maltzsama/sumeh/pull/21),
+  [`05a66b4`](https://github.com/maltzsama/sumeh/commit/05a66b4cacb4867c0df46c2b8f8682974e8b8333))
+
+### Continuous Integration
+
+- Allow source builds only for mysqlclient and pyspark, type-ignore bigquery import
+  ([`154c1da`](https://github.com/maltzsama/sumeh/commit/154c1dab0ecb69934afad7467926cfb5e74a59f3))
+
+- Install from hash-locked requirements with binary-only wheels
+  ([`332cbec`](https://github.com/maltzsama/sumeh/commit/332cbec492cac7a7898fd9b52500ae87601214fe))
+
+- Make lint, type-check and PySpark tests blocking
+  ([`b113132`](https://github.com/maltzsama/sumeh/commit/b1131328f06f5c8cfe71ae599e83cab512b6bfff))
+
+- Only build and publish when semantic-release cuts a version
+  ([`eac557f`](https://github.com/maltzsama/sumeh/commit/eac557fd44c71d55e913e614da83c828853b3ac0))
+
+- Pin semantic-release action to a commit SHA
+  ([`4a40420`](https://github.com/maltzsama/sumeh/commit/4a404209711ae81429fcdcc956ac6842d74674cb))
+
+- Scope concurrency per workflow and only cancel PR runs
+  ([`65c8d7c`](https://github.com/maltzsama/sumeh/commit/65c8d7c4ab5be350be966afe75ec730ff9e3bdf9))
+
+- Use per-Python hash-locked requirements
+  ([`fd4aa81`](https://github.com/maltzsama/sumeh/commit/fd4aa81899439286db7586848a2c87b1a43ccc32))
+
+### Documentation
+
+- Update remaining rule_model references
+  ([`2e194d3`](https://github.com/maltzsama/sumeh/commit/2e194d3c7b53df32857c0fd169a7aea14b43b97e))
+
+### Refactoring
+
+- Keep rule_model import path as deprecated alias
+  ([`e52d082`](https://github.com/maltzsama/sumeh/commit/e52d082869f7f39bb7a23c7c1ffabff9e3e796ba))
+
+- Rename rule_model.py to rule_definition.py
+  ([`c22992b`](https://github.com/maltzsama/sumeh/commit/c22992b5cb5ef871616e46264d995391c8c5b978))
+
+
 ## v3.0.0 (2026-06-15)
 
 ### Bug Fixes
