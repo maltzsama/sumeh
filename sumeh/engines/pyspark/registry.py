@@ -103,3 +103,15 @@ def get_constraint(check_type: str):
 
 def list_implemented() -> list:
     return list(VALIDATION_REGISTRY.keys())
+
+
+def row_fail_condition(df, rule):
+    """
+    Never-NULL boolean Column that is TRUE for each row failing ``rule``.
+
+    Returns None for rules that are not row-level (e.g. aggregations).
+    """
+    analyzer = VALIDATION_REGISTRY[rule.check_type][0]
+    if hasattr(analyzer, "row_fail"):
+        return analyzer.row_fail(df, rule)
+    return None

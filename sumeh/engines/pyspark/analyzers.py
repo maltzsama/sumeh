@@ -5,542 +5,346 @@ Pure JVM operations for maximum performance.
 All 48+ validation rules implemented.
 """
 
-from pyspark.sql import DataFrame
+from functools import reduce
+from typing import List, Union
+
+from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 
-# COMPLETENESS ANALYZERS
-class CompletenessAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Analyze completeness using PySpark Column API."""
-        field = rule.field
-
+def _require_columns(df: DataFrame, *fields: str) -> None:
+    for field in fields:
         if field not in df.columns:
             raise KeyError(f"Field '{field}' not found")
 
-        # Compute metrics in single pass
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(F.col(field).isNull(), 1).otherwise(0)).alias("null_count"),
-        ).collect()[0]
 
+def _fields_of(rule: RuleDefinition) -> list:
+    return list(rule.field) if isinstance(rule.field, list) else [rule.field]
+
+
+class RowAnalyzer:
+    """
+    Base for row-level analyzers.
+
+    Subclasses define :meth:`fail_condition`, a Column that is TRUE for rows
+    violating the rule. The metric (:meth:`analyze`) and the per-row error
+    flagging used for bifurcation both use :meth:`row_fail`, so they cannot
+    disagree. A NULL condition never counts as failing (``coalesce(.., false)``),
+    exactly as the metric always treated it.
+    """
+
+    metric_type = "row"
+    count_key = "fail_count"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        raise NotImplementedError
+
+    @classmethod
+    def extra_metadata(cls, rule: RuleDefinition) -> dict:
+        return {}
+
+    @classmethod
+    def metric_field(cls, rule: RuleDefinition) -> Union[str, List[str]]:
+        return rule.field
+
+    @classmethod
+    def row_fail(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        """Never-NULL boolean Column: TRUE for each row failing ``rule``."""
+        return F.coalesce(cls.fail_condition(df, rule), F.lit(False))
+
+    @classmethod
+    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        fail = cls.row_fail(df, rule).alias("__sumeh_fail")
+        result = (
+            df.select(fail)
+            .agg(
+                F.count(F.lit(1)).alias("total"),
+                F.sum(F.when(F.col("__sumeh_fail"), 1).otherwise(0)).alias("fails"),
+            )
+            .collect()[0]
+        )
         total = result["total"]
-        null_count = result["null_count"]
-        completeness_rate = (total - null_count) / total if total > 0 else 1.0
+        fail_count = result["fails"] or 0
+        pass_rate = (total - fail_count) / total if total > 0 else 1.0
 
+        metadata = {cls.count_key: fail_count, "total_count": total}
+        metadata.update(cls.extra_metadata(rule))
         return MetricResult(
-            metric_type="completeness",
-            field=field,
-            value=completeness_rate,
+            metric_type=cls.metric_type,
+            field=cls.metric_field(rule),
+            value=pass_rate,
             total_rows=total,
             affected_row_ids=[],
-            metadata={"null_count": null_count, "total_count": total},
+            metadata=metadata,
         )
 
 
-class MultiFieldCompletenessAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Multi-field completeness using PySpark."""
-        fields = rule.field if isinstance(rule.field, list) else [rule.field]
+# COMPLETENESS ANALYZERS
+class CompletenessAnalyzer(RowAnalyzer):
+    metric_type = "completeness"
+    count_key = "null_count"
 
-        for field in fields:
-            if field not in df.columns:
-                raise KeyError(f"Field '{field}' not found")
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        _require_columns(df, field)
+        return F.col(field).isNull()
 
-        # Row has incomplete data if ANY field is null
-        conditions = [F.col(f).isNull() for f in fields]
-        any_null_condition = conditions[0]
-        for c in conditions[1:]:
-            any_null_condition = any_null_condition | c
 
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(any_null_condition, 1).otherwise(0)).alias("incomplete_count"),
-        ).collect()[0]
+class MultiFieldCompletenessAnalyzer(RowAnalyzer):
+    metric_type = "multi_field_completeness"
+    count_key = "incomplete_count"
 
-        total = result["total"]
-        incomplete_count = result["incomplete_count"]
-        completeness_rate = (total - incomplete_count) / total if total > 0 else 1.0
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        fields = _fields_of(rule)
+        _require_columns(df, *fields)
+        # Row is incomplete if ANY field is null
+        return reduce(lambda a, b: a | b, [F.col(f).isNull() for f in fields])
 
-        return MetricResult(
-            metric_type="multi_field_completeness",
-            field=",".join(fields),
-            value=completeness_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "incomplete_count": incomplete_count,
-                "total_count": total,
-                "fields": fields,
-            },
-        )
+    @classmethod
+    def metric_field(cls, rule):
+        return ",".join(_fields_of(rule))
+
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"fields": _fields_of(rule)}
 
 
 # UNIQUENESS ANALYZERS
-class UniquenessAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Uniqueness using window functions (no UDFs)."""
-        field = rule.field
+class UniquenessAnalyzer(RowAnalyzer):
+    metric_type = "uniqueness"
+    count_key = "duplicate_count"
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        total = df.count()
-
-        # Find duplicates using aggregation
-        duplicate_count = (
-            df.groupBy(field)
-            .count()
-            .filter(F.col("count") > 1)
-            .agg(F.sum("count").alias("dup_count"))
-            .collect()[0]["dup_count"]
-            or 0
-        )
-
-        uniqueness_rate = (total - duplicate_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="uniqueness",
-            field=field,
-            value=uniqueness_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={"duplicate_count": duplicate_count, "total_count": total},
-        )
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        fields = _fields_of(rule)
+        _require_columns(df, *fields)
+        # Not row-local: a row fails when its key is shared with another row
+        return F.count(F.lit(1)).over(Window.partitionBy(*fields)) > 1
 
 
-class MultiFieldUniquenessAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Multi-field uniqueness (composite key)."""
-        fields = rule.field if isinstance(rule.field, list) else [rule.field]
+class MultiFieldUniquenessAnalyzer(UniquenessAnalyzer):
+    metric_type = "multi_field_uniqueness"
 
-        for field in fields:
-            if field not in df.columns:
-                raise KeyError(f"Field '{field}' not found")
+    @classmethod
+    def metric_field(cls, rule):
+        return ",".join(_fields_of(rule))
 
-        total = df.count()
-
-        # Find duplicate combinations
-        duplicate_count = (
-            df.groupBy(*fields)
-            .count()
-            .filter(F.col("count") > 1)
-            .agg(F.sum("count").alias("dup_count"))
-            .collect()[0]["dup_count"]
-            or 0
-        )
-
-        uniqueness_rate = (total - duplicate_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="multi_field_uniqueness",
-            field=",".join(fields),
-            value=uniqueness_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "duplicate_count": duplicate_count,
-                "total_count": total,
-                "fields": fields,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"fields": _fields_of(rule)}
 
 
 # COMPARISON ANALYZERS
-class ComparisonAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Comparison checks using Column API."""
-        field = rule.field
+class ComparisonAnalyzer(RowAnalyzer):
+    metric_type = "comparison"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
         check_type = rule.check_type
         threshold = rule.value
+        _require_columns(df, field)
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        # Build condition
         if check_type == "is_equal":
-            fail_condition = F.col(field) != threshold
-        elif check_type == "is_greater_than":
-            fail_condition = F.col(field) <= threshold
-        elif check_type == "is_less_than":
-            fail_condition = F.col(field) >= threshold
-        elif check_type == "is_greater_or_equal_than":
-            fail_condition = F.col(field) < threshold
-        elif check_type == "is_less_or_equal_than":
-            fail_condition = F.col(field) > threshold
-        elif check_type == "is_positive":
-            fail_condition = F.col(field) <= 0
-        elif check_type == "is_negative":
-            fail_condition = F.col(field) >= 0
-        elif check_type == "is_in_millions":
-            fail_condition = F.col(field) < 1_000_000
-        elif check_type == "is_in_billions":
-            fail_condition = F.col(field) < 1_000_000_000
-        else:
-            raise ValueError(f"Unknown comparison: {check_type}")
+            return F.col(field) != threshold
+        if check_type == "is_greater_than":
+            return F.col(field) <= threshold
+        if check_type == "is_less_than":
+            return F.col(field) >= threshold
+        if check_type == "is_greater_or_equal_than":
+            return F.col(field) < threshold
+        if check_type == "is_less_or_equal_than":
+            return F.col(field) > threshold
+        if check_type == "is_positive":
+            return F.col(field) <= 0
+        if check_type == "is_negative":
+            return F.col(field) >= 0
+        if check_type == "is_in_millions":
+            return F.col(field) < 1_000_000
+        if check_type == "is_in_billions":
+            return F.col(field) < 1_000_000_000
+        raise ValueError(f"Unknown comparison: {check_type}")
 
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="comparison",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "threshold": threshold,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"threshold": rule.value}
 
 
-class BetweenAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Between check using Column API."""
-        field = rule.field
+class BetweenAnalyzer(RowAnalyzer):
+    metric_type = "between"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
         bounds = rule.value
-
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
+        _require_columns(df, field)
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise ValueError("is_between requires value=[min, max]")
-
         min_val, max_val = bounds
-        fail_condition = (F.col(field) < min_val) | (F.col(field) > max_val)
+        return (F.col(field) < min_val) | (F.col(field) > max_val)
 
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="between",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "min": min_val,
-                "max": max_val,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        bounds = rule.value
+        if isinstance(bounds, list) and len(bounds) == 2:
+            return {"min": bounds[0], "max": bounds[1]}
+        return {}
 
 
-class ColumnComparisonAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Column-to-column comparison."""
-        field = rule.field
+class ColumnComparisonAnalyzer(RowAnalyzer):
+    metric_type = "column_comparison"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
         other_field = rule.value
-
         if field not in df.columns or other_field not in df.columns:
             raise KeyError("Fields not found")
+        return F.col(field) != F.col(other_field)
 
-        fail_condition = F.col(field) != F.col(other_field)
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="column_comparison",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "compared_to": other_field,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"compared_to": rule.value}
 
 
 # MEMBERSHIP ANALYZERS
-class MembershipAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Membership check using isin()."""
-        field = rule.field
-        allowed_values = rule.value
-        check_type = rule.check_type
+class MembershipAnalyzer(RowAnalyzer):
+    metric_type = "membership"
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        allowed_values = rule.value
+        _require_columns(df, field)
         if not isinstance(allowed_values, list):
             raise ValueError("Membership requires list of values")
 
-        if check_type in ["is_contained_in", "is_in"]:
-            fail_condition = ~F.col(field).isin(allowed_values)
-        else:  # not_contained_in, not_in
-            fail_condition = F.col(field).isin(allowed_values)
+        if rule.check_type in ["is_contained_in", "is_in"]:
+            return ~F.col(field).isin(allowed_values)
+        return F.col(field).isin(allowed_values)  # not_contained_in, not_in
 
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="membership",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "allowed_values": allowed_values,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"allowed_values": rule.value}
 
 
 # PATTERN ANALYZERS
-class PatternAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Pattern matching using rlike()."""
-        field = rule.field
-        pattern = rule.value
+class PatternAnalyzer(RowAnalyzer):
+    metric_type = "pattern"
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        pattern = rule.value
+        _require_columns(df, field)
         if not pattern:
             raise ValueError("Pattern required")
+        return ~F.col(field).rlike(pattern)
 
-        # PySpark regex: rlike()
-        fail_condition = ~F.col(field).rlike(pattern)
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="pattern",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "pattern": pattern,
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"pattern": rule.value}
 
 
-class LegitAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Check for null or empty strings."""
-        field = rule.field
+class LegitAnalyzer(RowAnalyzer):
+    metric_type = "legit"
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        fail_condition = F.col(field).isNull() | (F.trim(F.col(field)) == "")
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="legit",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={"fail_count": fail_count, "total_count": total},
-        )
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        _require_columns(df, field)
+        return F.col(field).isNull() | (F.trim(F.col(field)) == "")
 
 
 # DATE ANALYZERS
-class DateAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Date validations using PySpark date functions."""
-        field = rule.field
+class DateAnalyzer(RowAnalyzer):
+    metric_type = "date"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
         check_type = rule.check_type
+        _require_columns(df, field)
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        # Convert to date if needed
         date_col = F.to_date(F.col(field))
         today = F.current_date()
 
-        # Build condition
         if check_type == "is_today":
-            fail_condition = date_col != today
-        elif check_type in ["is_t_minus_1", "is_yesterday"]:
-            fail_condition = date_col != F.date_sub(today, 1)
-        elif check_type == "is_t_minus_2":
-            fail_condition = date_col != F.date_sub(today, 2)
-        elif check_type == "is_t_minus_3":
-            fail_condition = date_col != F.date_sub(today, 3)
-        elif check_type == "is_past_date":
-            fail_condition = date_col >= today
-        elif check_type == "is_future_date":
-            fail_condition = date_col <= today
-        elif check_type == "is_on_weekday":
-            fail_condition = F.dayofweek(date_col).isin([1, 7])  # Sunday=1, Saturday=7
-        elif check_type == "is_on_weekend":
-            fail_condition = ~F.dayofweek(date_col).isin([1, 7])
-        elif check_type == "is_on_monday":
-            fail_condition = F.dayofweek(date_col) != 2
-        elif check_type == "is_on_tuesday":
-            fail_condition = F.dayofweek(date_col) != 3
-        elif check_type == "is_on_wednesday":
-            fail_condition = F.dayofweek(date_col) != 4
-        elif check_type == "is_on_thursday":
-            fail_condition = F.dayofweek(date_col) != 5
-        elif check_type == "is_on_friday":
-            fail_condition = F.dayofweek(date_col) != 6
-        elif check_type == "is_on_saturday":
-            fail_condition = F.dayofweek(date_col) != 7
-        elif check_type == "is_on_sunday":
-            fail_condition = F.dayofweek(date_col) != 1
-        else:
-            raise ValueError(f"Unknown date check: {check_type}")
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={"fail_count": fail_count, "total_count": total},
-        )
+            return date_col != today
+        if check_type in ["is_t_minus_1", "is_yesterday"]:
+            return date_col != F.date_sub(today, 1)
+        if check_type == "is_t_minus_2":
+            return date_col != F.date_sub(today, 2)
+        if check_type == "is_t_minus_3":
+            return date_col != F.date_sub(today, 3)
+        if check_type == "is_past_date":
+            return date_col >= today
+        if check_type == "is_future_date":
+            return date_col <= today
+        if check_type == "is_on_weekday":
+            return F.dayofweek(date_col).isin([1, 7])  # Sunday=1, Saturday=7
+        if check_type == "is_on_weekend":
+            return ~F.dayofweek(date_col).isin([1, 7])
+        weekdays = {
+            "is_on_monday": 2,
+            "is_on_tuesday": 3,
+            "is_on_wednesday": 4,
+            "is_on_thursday": 5,
+            "is_on_friday": 6,
+            "is_on_saturday": 7,
+            "is_on_sunday": 1,
+        }
+        if check_type in weekdays:
+            return F.dayofweek(date_col) != weekdays[check_type]
+        raise ValueError(f"Unknown date check: {check_type}")
 
 
-class DateBetweenAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Date between check."""
-        field = rule.field
+class DateBetweenAnalyzer(RowAnalyzer):
+    metric_type = "date_between"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
         bounds = rule.value
-
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
+        _require_columns(df, field)
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise ValueError("is_date_between requires [start, end]")
 
         date_col = F.to_date(F.col(field))
         start = F.to_date(F.lit(bounds[0]))
         end = F.to_date(F.lit(bounds[1]))
+        return (date_col < start) | (date_col > end)
 
-        fail_condition = (date_col < start) | (date_col > end)
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date_between",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "start": bounds[0],
-                "end": bounds[1],
-            },
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        bounds = rule.value
+        if isinstance(bounds, list) and len(bounds) == 2:
+            return {"start": bounds[0], "end": bounds[1]}
+        return {}
 
 
-class DateComparisonAnalyzer:
-    @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Date comparison (before/after)."""
-        field = rule.field
-        check_type = rule.check_type
-        target = rule.value
+class DateComparisonAnalyzer(RowAnalyzer):
+    metric_type = "date_comparison"
 
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        _require_columns(df, field)
         date_col = F.to_date(F.col(field))
-        target_date = F.to_date(F.lit(target))
+        target_date = F.to_date(F.lit(rule.value))
+        if rule.check_type == "is_date_after":
+            return date_col <= target_date
+        return date_col >= target_date  # is_date_before
 
-        if check_type == "is_date_after":
-            fail_condition = date_col <= target_date
-        else:  # is_date_before
-            fail_condition = date_col >= target_date
-
-        result = df.agg(
-            F.count(F.lit(1)).alias("total"),
-            F.sum(F.when(fail_condition, 1).otherwise(0)).alias("fail_count"),
-        ).collect()[0]
-
-        total = result["total"]
-        fail_count = result["fail_count"]
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date_comparison",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=[],
-            metadata={"fail_count": fail_count, "total_count": total, "target": target},
-        )
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"target": rule.value}
 
 
 # TABLE-LEVEL AGGREGATION ANALYZERS
@@ -548,7 +352,7 @@ class AggregationAnalyzer:
     @staticmethod
     def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
         """Table-level aggregations."""
-        field = rule.field
+        field = str(rule.field)
         check_type = rule.check_type
 
         if field not in df.columns:

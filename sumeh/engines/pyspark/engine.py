@@ -5,10 +5,10 @@ Zero UDFs. Pure Column API. Scales to Petabytes.
 """
 
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, StructType, StructField, StringType
 
@@ -21,7 +21,11 @@ from sumeh.core.models.validation import (
 from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pyspark.dataframe import ValidatedSparkDataFrame
-from sumeh.engines.pyspark.registry import get_analyzer, get_constraint
+from sumeh.engines.pyspark.registry import (
+    get_analyzer,
+    get_constraint,
+    row_fail_condition,
+)
 
 
 def validate(
@@ -40,12 +44,9 @@ def validate(
     """
     start_time = time.time()
 
-    # Initialize _dq_errors column (array of structs)
-    # Use monotonically_increasing_id for row tracking
-    df = df.withColumn("_row_id", F.monotonically_increasing_id())
-
-    error_schema = __get_error_schema()
-    df = df.withColumn("_dq_errors", F.array().cast(ArrayType(error_schema)))
+    # Errors are always recomputed from the given rules
+    if "_dq_errors" in df.columns:
+        df = df.drop("_dq_errors")
 
     runnable, skipped = split_skipped(rules)
     row_rules, table_rules, order = partition_by_level(runnable)
@@ -56,34 +57,11 @@ def validate(
     if row_rules:
         row_results = _validate_row_level(df, row_rules)
         results.extend(row_results)
-
-        # Populate _dq_errors (PySpark way)
-        for result in row_results:
-            if result.status == ValidationStatus.FAIL and result.violating_row_ids:
-                error_struct = F.struct(
-                    F.lit(result.rule_id).alias("rule_id"),
-                    F.lit(result.check_type).alias("check_type"),
-                    F.lit(result.field).alias("field"),
-                    F.lit(result.category).alias("category"),
-                    F.lit(str(result.expected_value)).alias("expected"),
-                    F.lit(str(result.actual_value)).alias("actual"),
-                    F.lit(result.message).alias("message"),
-                    F.lit(datetime.utcnow().isoformat()).alias("timestamp"),
-                )
-
-                # Append error to array for matching rows
-                # Uses ALL violating_row_ids (no sampling here)
-                # Sampling happens in report.summary()
-                df = df.withColumn(
-                    "_dq_errors",
-                    F.when(
-                        F.col("_row_id").isin(result.violating_row_ids),
-                        F.array_union(F.col("_dq_errors"), F.array(error_struct)),
-                    ).otherwise(F.col("_dq_errors")),
-                )
-
-    # Drop _row_id (temporary column)
-    df = df.drop("_row_id")
+        df = df.withColumn(
+            "_dq_errors", _build_errors_column(df, row_rules, row_results)
+        )
+    else:
+        df = df.withColumn("_dq_errors", F.array().cast(ArrayType(_error_schema())))
 
     # Table-level validations
     if table_rules:
@@ -116,7 +94,7 @@ def _validate_row_level(
         if skip_reason:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -139,7 +117,7 @@ def _validate_row_level(
         except KeyError as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -152,7 +130,7 @@ def _validate_row_level(
         except Exception as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -176,7 +154,7 @@ def _validate_table_level(
         if skip_reason:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -199,7 +177,7 @@ def _validate_table_level(
         except KeyError as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -212,7 +190,7 @@ def _validate_table_level(
         except Exception as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -225,13 +203,60 @@ def _validate_table_level(
     return results
 
 
-def __get_error_schema():
-    return StructType(
-        [
-            StructField("check_type", StringType(), True),
-            StructField("field", StringType(), True),
-            StructField("message", StringType(), True),
-            StructField("expected", StringType(), True),
-            StructField("actual", StringType(), True),
-        ]
-    )
+_ERROR_FIELDS = (
+    "rule_id",
+    "check_type",
+    "field",
+    "category",
+    "expected",
+    "actual",
+    "message",
+    "timestamp",
+)
+
+
+def _error_schema() -> StructType:
+    return StructType([StructField(name, StringType(), True) for name in _ERROR_FIELDS])
+
+
+def _build_errors_column(
+    df: DataFrame,
+    rules: List[RuleDefinition],
+    results: List[ValidationResult],
+) -> Column:
+    """
+    ``_dq_errors`` as an array of structs, one per FAIL rule the row violates.
+
+    Each entry is ``when(fail_condition, struct)`` where ``fail_condition`` is
+    the same Column that produced the rule's metric; NULL entries are removed
+    with ``filter``. No row ids are collected or shipped to the plan.
+    """
+    timestamp = datetime.now(timezone.utc).isoformat()
+    entries = []
+    for rule, result in zip(rules, results, strict=True):
+        if result.status != ValidationStatus.FAIL:
+            continue
+        fail = row_fail_condition(df, rule)
+        if fail is None:
+            continue
+        values = (
+            result.rule_id,
+            result.check_type,
+            result.field,
+            result.category,
+            result.expected_value,
+            result.actual_value,
+            result.message,
+            timestamp,
+        )
+        error = F.struct(
+            *[
+                F.lit(None if v is None else str(v)).cast("string").alias(name)
+                for name, v in zip(_ERROR_FIELDS, values, strict=True)
+            ]
+        )
+        entries.append(F.when(fail, error))
+
+    if not entries:
+        return F.array().cast(ArrayType(_error_schema()))
+    return F.filter(F.array(*entries), lambda e: e.isNotNull())
