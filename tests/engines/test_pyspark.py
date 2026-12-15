@@ -12,7 +12,7 @@ pyspark = pytest.importorskip("pyspark", reason="pyspark not installed")
 
 from pyspark.sql import SparkSession  # noqa: E402
 
-from sumeh.core.rules.rule_model import RuleDefinition  # noqa: E402
+from sumeh.core.rules.rule_definition import RuleDefinition  # noqa: E402
 from sumeh.core.models.validation import ValidationStatus  # noqa: E402
 from sumeh.engines.pyspark import validate  # noqa: E402
 
