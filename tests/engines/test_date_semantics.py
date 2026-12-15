@@ -1,0 +1,287 @@
+"""
+Cross-engine conformance for the date rules (spec G1-G6, docs/sumeh/core/rules.md).
+
+"Today" is frozen to 2024-06-15 (a Saturday) and the expected numbers are fixed
+by the maintainer's specification; they are NOT derived from any engine.
+"""
+
+import datetime as dt
+
+import pandas as pd
+import pytest
+
+from sumeh.core.clock import frozen_today, set_today, today
+from sumeh.core.logic.dates import parse_iso_date
+from sumeh.core.models.validation import ValidationStatus
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+TODAY = dt.date(2024, 6, 15)
+N = 7
+IDS = [1, 2, 3, 4, 5, 6, 7]
+STRINGS = [
+    "2024-01-01",
+    "2024-06-15",
+    None,
+    "garbage",
+    "2099-01-01",
+    "2024-06-14",
+    "2024-06-15T23:30:00",
+]
+# Same instants as real values; the garbage row is a second NULL (typed
+# columns cannot hold garbage).
+TYPED = [
+    dt.datetime(2024, 1, 1),
+    dt.datetime(2024, 6, 15),
+    None,
+    None,
+    dt.datetime(2099, 1, 1),
+    dt.datetime(2024, 6, 14),
+    dt.datetime(2024, 6, 15, 23, 30),
+]
+
+# name -> (check_type, value, failing ids for the string column)
+CASES = {
+    "is_today": ("is_today", None, {1, 4, 5, 6}),
+    "is_yesterday": ("is_yesterday", None, {1, 2, 4, 5, 7}),
+    "is_t_minus_1": ("is_t_minus_1", None, {1, 2, 4, 5, 7}),
+    "is_past_date": ("is_past_date", None, {2, 4, 5, 7}),
+    "is_future_date": ("is_future_date", None, {1, 2, 4, 6, 7}),
+    "is_date_after": ("is_date_after", "2024-03-01", {1, 4}),
+    "is_date_before": ("is_date_before", "2024-06-15", {2, 4, 5, 7}),
+    "is_date_between": ("is_date_between", ["2024-01-01", "2024-06-14"], {2, 4, 5, 7}),
+    "is_on_weekday": ("is_on_weekday", None, {2, 4, 7}),
+    "is_on_weekend": ("is_on_weekend", None, {1, 4, 5, 6}),
+    "is_on_saturday": ("is_on_saturday", None, {1, 4, 5, 6}),
+    "is_on_monday": ("is_on_monday", None, {2, 4, 5, 6, 7}),
+}
+ENGINES = ["pandas", "polars", "dask", "duckdb", "pyspark", "ray"]
+KINDS = ["string", "naive", "utc", "date"]
+
+
+@pytest.fixture(autouse=True)
+def _frozen_today():
+    with frozen_today(TODAY):
+        yield
+
+
+def _rule(name):
+    check, value, _ = CASES[name]
+    return RuleDefinition(
+        id=name, field="d", check_type=check, value=value, threshold=1.0
+    )
+
+
+def _expected_failing(name, kind):
+    failing = set(CASES[name][2])
+    # Typed columns have no garbage row: id 4 is NULL and passes.
+    return failing - {4} if kind != "string" else failing
+
+
+def _pandas_frame(kind):
+    if kind == "string":
+        col = pd.Series(STRINGS, dtype="object")
+    elif kind == "naive":
+        col = pd.Series(pd.to_datetime(TYPED))
+    elif kind == "utc":
+        col = pd.Series(pd.to_datetime(TYPED, utc=True))
+    else:
+        col = pd.Series([v.date() if v else None for v in TYPED], dtype="object")
+    return pd.DataFrame({"id": IDS, "d": col})
+
+
+def _failing_ids(bad, rule_id):
+    if hasattr(bad, "toPandas"):
+        # Only the id and error columns: pyspark 3.5 cannot convert timestamp
+        # columns to pandas 2.3.
+        bad = bad.select("id", "_dq_errors").toPandas()
+    elif hasattr(bad, "to_pandas"):
+        bad = bad.to_pandas()
+    return {
+        int(row["id"])
+        for _, row in bad.iterrows()
+        if any(e["rule_id"] == rule_id for e in row["_dq_errors"])
+    }
+
+
+@pytest.fixture(scope="module")
+def spark():
+    pyspark_sql = pytest.importorskip("pyspark.sql")
+    session = (
+        pyspark_sql.SparkSession.builder.master("local[1]")
+        .appName("sumeh-dates")
+        .config("spark.ui.enabled", "false")
+        .config("spark.sql.shuffle.partitions", "1")
+        .config("spark.sql.session.timeZone", "UTC")
+        .getOrCreate()
+    )
+    yield session
+    session.stop()
+
+
+class _MockDataset:
+    def __init__(self, df):
+        self._df = df
+
+    def map_batches(self, fn, batch_format="pandas"):
+        return _MockDataset(fn(self._df))
+
+    def sum(self, col):
+        return float(self._df[col].sum())
+
+    def count(self):
+        return len(self._df)
+
+
+def _run(engine, kind, rule, spark):
+    """Return (report, bad frame or None)."""
+    pdf = _pandas_frame(kind)
+    if engine == "pandas":
+        from sumeh.engines.pandas import validate
+
+        report = validate(pdf, [rule])
+        return report, report.split()[1]
+    if engine == "polars":
+        pl = pytest.importorskip("polars")
+        from sumeh.engines.polars import validate
+
+        if kind == "string":
+            col = pl.Series("d", STRINGS, dtype=pl.Utf8)
+        elif kind == "date":
+            col = pl.Series("d", [v.date() if v else None for v in TYPED], dtype=pl.Date)
+        else:
+            tz = "UTC" if kind == "utc" else None
+            col = pl.Series("d", TYPED, dtype=pl.Datetime("us")).dt.replace_time_zone(tz)
+        df = pl.DataFrame({"id": IDS}).with_columns(col)
+        report = validate(df, [rule])
+        return report, report.split()[1]
+    if engine == "duckdb":
+        pytest.importorskip("duckdb")
+        from sumeh.engines.duckdb.engine import validate
+
+        report = validate(pdf, [rule], bifurcate=True)
+        return report, report.split()[1]
+    if engine == "dask":
+        dd = pytest.importorskip("dask.dataframe")
+        from sumeh.engines.dask import validate
+
+        return validate(dd.from_pandas(pdf, npartitions=2), [rule]), None
+    if engine == "ray":
+        from sumeh.engines.ray import validate
+
+        return validate(_MockDataset(pdf), [rule]), None
+    from sumeh.engines.pyspark import validate
+
+    if kind == "string":
+        rows = list(zip(IDS, STRINGS, strict=True))
+        schema = "id long, d string"
+    elif kind == "date":
+        rows = [(i, v.date() if v else None) for i, v in zip(IDS, TYPED, strict=True)]
+        schema = "id long, d date"
+    else:
+        tz = dt.timezone.utc if kind == "utc" else None
+        rows = [
+            (i, v.replace(tzinfo=tz) if v else None)
+            for i, v in zip(IDS, TYPED, strict=True)
+        ]
+        schema = "id long, d timestamp" if kind == "utc" else "id long, d timestamp_ntz"
+    sdf = spark.createDataFrame(rows, schema=schema)
+    report = validate(sdf, [rule])
+    return report, report.split()[1]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", list(CASES))
+def test_date_conformance(engine, kind, name, request):
+    spark = request.getfixturevalue("spark") if engine == "pyspark" else None
+    report, bad = _run(engine, kind, _rule(name), spark)
+    failing = _expected_failing(name, kind)
+    (result,) = report.results
+    assert result.status != ValidationStatus.ERROR, result.message
+    rate = (N - len(failing)) / N
+    assert result.pass_rate == pytest.approx(rate)
+    expected = ValidationStatus.PASS if rate >= 1.0 else ValidationStatus.FAIL
+    assert result.status == expected
+    if bad is not None and failing:
+        assert _failing_ids(bad, name) == failing
+
+
+def test_is_today_passes_late_utc_value_by_wall_clock_date():
+    """G3: 23:30 UTC is still the 15th; no conversion to local time."""
+    from sumeh.engines.pandas import validate
+
+    df = pd.DataFrame({"d": pd.to_datetime(["2024-06-15 23:30:00+00:00"], utc=True)})
+    rule = RuleDefinition(id="t", field="d", check_type="is_today", threshold=1.0)
+    assert validate(df, [rule]).results[0].pass_rate == 1.0
+
+
+def test_wall_clock_date_of_offset_values_is_kept():
+    """G3: the date in the value's own timezone, not in UTC."""
+    from sumeh.engines.pandas import validate
+
+    df = pd.DataFrame({"d": ["2024-06-15T23:30:00-03:00", "2024-06-15T00:30:00+05:00"]})
+    rule = RuleDefinition(id="t", field="d", check_type="is_today", threshold=1.0)
+    assert validate(df, [rule]).results[0].pass_rate == 1.0
+
+
+@pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb", "dask", "pyspark", "ray"])
+@pytest.mark.parametrize(
+    "check,value",
+    [
+        ("is_date_after", "not a date"),
+        ("is_date_before", "2024-13-45"),
+        ("is_date_between", ["2024-01-01"]),
+        ("is_date_between", ["2024-01-01", "nope"]),
+    ],
+)
+def test_invalid_rule_value_is_an_error(engine, check, value, request):
+    spark = request.getfixturevalue("spark") if engine == "pyspark" else None
+    rule = RuleDefinition(id="r", field="d", check_type=check, value=value, threshold=1.0)
+    report, _ = _run(engine, "string", rule, spark)
+    (result,) = report.results
+    assert result.status == ValidationStatus.ERROR
+    assert "date" in result.message.lower() or "between" in result.message.lower()
+
+
+# ---------------------------------------------------------------------------
+# Clock and parser
+# ---------------------------------------------------------------------------
+
+
+def test_clock_default_and_freezing():
+    set_today(None)
+    assert today() == dt.date.today()
+    with frozen_today("2020-02-29"):
+        assert today() == dt.date(2020, 2, 29)
+        with frozen_today(dt.date(2021, 1, 1)):
+            assert today() == dt.date(2021, 1, 1)
+        assert today() == dt.date(2020, 2, 29)
+    assert today() == dt.date.today()
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("2024-06-15", dt.date(2024, 6, 15)),
+        ("2024-06-15T23:30:00", dt.date(2024, 6, 15)),
+        ("2024-06-15 23:30:00.123456", dt.date(2024, 6, 15)),
+        ("2024-06-15T23:30:00Z", dt.date(2024, 6, 15)),
+        ("2024-06-15T23:30:00-03:00", dt.date(2024, 6, 15)),
+        ("2024-06-15T23:30:00+0530", dt.date(2024, 6, 15)),
+        (dt.date(2024, 6, 15), dt.date(2024, 6, 15)),
+        (
+            dt.datetime(2024, 6, 15, 23, 30, tzinfo=dt.timezone(dt.timedelta(hours=-3))),
+            dt.date(2024, 6, 15),
+        ),
+    ],
+)
+def test_parse_iso_date_accepts(value, expected):
+    assert parse_iso_date(value) == expected
+
+
+@pytest.mark.parametrize(
+    "value", ["garbage", "2024-13-01", "2024-02-30", "15/06/2024", "2024-6-5", "", 20240615, None]
+)
+def test_parse_iso_date_rejects(value):
+    with pytest.raises(ValueError, match="Invalid date"):
+        parse_iso_date(value)
