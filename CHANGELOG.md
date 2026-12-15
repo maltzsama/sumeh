@@ -2,6 +2,30 @@
 
 <!-- version list -->
 
+## v3.4.2 (2026-12-15)
+
+### Bug Fixes
+
+- **config**: Parse CSV rule values with the shared RuleDefinition parser
+  ([`ea14412`](https://github.com/maltzsama/sumeh/commit/ea14412eceb529a7ccef526546c26fe467d5731c))
+
+- **core**: Report bifurcation capability only for engines whose split() works
+  ([`c216413`](https://github.com/maltzsama/sumeh/commit/c2164133b5338116e079d46919b20ffc92784b22))
+
+- **generators**: Render Databricks DDL options and reject unsupported ones
+  ([`564797e`](https://github.com/maltzsama/sumeh/commit/564797ecd0a18030c3e87899a064400084e6daff))
+
+### Documentation
+
+- Make README and quickstart examples match the current API
+  ([`1959a8c`](https://github.com/maltzsama/sumeh/commit/1959a8cb81db4de913ca144f7191a701f40e1028))
+
+### Testing
+
+- Execute README and quickstart examples
+  ([`ea83292`](https://github.com/maltzsama/sumeh/commit/ea8329288827883a28e378b4cf95eab054f3532f))
+
+
 ## v3.4.1 (2026-12-15)
 
 ### Bug Fixes
