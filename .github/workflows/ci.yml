@@ -116,7 +116,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --require-hashes --only-binary :all: -r requirements/ci-pyspark.txt
+          python -m pip install --require-hashes --only-binary :all: --no-binary pyspark -r requirements/ci-pyspark.txt
           python -m pip install --no-deps -e .
 
       - name: Run PySpark tests
