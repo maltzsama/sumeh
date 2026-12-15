@@ -16,6 +16,7 @@ from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.identifiers import count_query
 from sumeh.engines.sql_core.runner import run_with_isolation
 
 
@@ -103,7 +104,7 @@ def validate(
         # Get total rows (async query)
         try:
             count_response = client.start_query_execution(
-                QueryString=f"SELECT COUNT(*) FROM {table_name}",
+                QueryString=count_query(table_name, "athena"),
                 QueryExecutionContext={"Database": database},
                 ResultConfiguration={"OutputLocation": s3_output_location},
             )

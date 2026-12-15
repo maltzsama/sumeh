@@ -7,6 +7,9 @@ Generates CREATE TABLE statements for Sumeh config tables.
 from typing import List, Optional
 
 import sqlglot
+from sqlglot import exp
+
+from sumeh.engines.sql_core.identifiers import table_expr
 
 
 class SQLGenerator:
@@ -119,18 +122,30 @@ class SQLGenerator:
         columns = cls.TABLE_SCHEMAS[table_name]
         column_defs = [f"{col_name} {col_def}" for col_name, col_def in columns.items()]
 
-        full_table_name = f"{schema_name}.{table_name}" if schema_name else table_name
+        # Validated before anything is generated: an invalid schema raises ValueError
+        full_name = f"{schema_name}.{table_name}" if schema_name else table_name
+        target = table_expr(full_name, dialect)
         col_separator = ",\n    "
-        base_ddl = f"CREATE TABLE {full_table_name} (\n    {col_separator.join(column_defs)}\n)"
+        base_ddl = (
+            f"CREATE TABLE {table_name} (\n    {col_separator.join(column_defs)}\n)"
+        )
 
         try:
             parsed = sqlglot.parse_one(base_ddl, read="postgres")
+            parsed.this.set("this", target)
             transpiled = parsed.sql(dialect=dialect, pretty=True)
             return cls._apply_dialect_customizations(
                 transpiled, dialect, table_name, schema_name, **kwargs
             )
         except Exception:
             return base_ddl
+
+    @staticmethod
+    def _columns(names, dialect: str) -> str:
+        """Render column names as identifiers (quoted only when required)."""
+        if isinstance(names, str):
+            names = [names]
+        return ", ".join(exp.to_identifier(n).sql(dialect=dialect) for n in names)
 
     @classmethod
     def _apply_dialect_customizations(
@@ -148,16 +163,20 @@ class SQLGenerator:
             if kwargs.get("partition_by"):
                 options.append(f"PARTITION BY {kwargs['partition_by']}")
             if kwargs.get("cluster_by"):
-                options.append(f"CLUSTER BY {', '.join(kwargs['cluster_by'])}")
+                options.append(
+                    f"CLUSTER BY {cls._columns(kwargs['cluster_by'], dialect)}"
+                )
 
         elif dialect == "snowflake" and kwargs.get("cluster_by"):
-            options.append(f"CLUSTER BY ({', '.join(kwargs['cluster_by'])})")
+            options.append(
+                f"CLUSTER BY ({cls._columns(kwargs['cluster_by'], dialect)})"
+            )
 
         elif dialect == "redshift":
             if kwargs.get("distkey"):
-                options.append(f"DISTKEY({kwargs['distkey']})")
+                options.append(f"DISTKEY({cls._columns([kwargs['distkey']], dialect)})")
             if kwargs.get("sortkey"):
-                options.append(f"SORTKEY({', '.join(kwargs['sortkey'])})")
+                options.append(f"SORTKEY({cls._columns(kwargs['sortkey'], dialect)})")
 
         elif dialect == "athena":
             if kwargs.get("location"):

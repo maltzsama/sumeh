@@ -16,6 +16,7 @@ from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.identifiers import count_query
 from sumeh.engines.sql_core.runner import run_with_isolation
 
 
@@ -96,7 +97,7 @@ def validate(
         # Get total rows
         try:
             cursor = connection.cursor()
-            cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
+            cursor.execute(count_query(table_name, "trino"))
             total_rows = cursor.fetchone()[0]
         except Exception as e:
             return ValidationReport(

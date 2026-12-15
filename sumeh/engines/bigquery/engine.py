@@ -15,21 +15,8 @@ from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.identifiers import count_query
 from sumeh.engines.sql_core.runner import run_with_isolation
-
-
-def _format_table_id(table_id: str) -> str:
-    """
-    Ensure table_id is properly formatted with backticks for BigQuery.
-
-    Examples:
-        "project.dataset.table" -> "`project.dataset.table`"
-        "`project.dataset.table`" -> "`project.dataset.table`" (unchanged)
-    """
-    table_id = table_id.strip()
-    if not table_id.startswith("`"):
-        return f"`{table_id}`"
-    return table_id
 
 
 def validate(
@@ -68,12 +55,22 @@ def validate(
 
     # 3. GET TOTAL ROWS (fast metadata check)
     try:
+        count_sql = count_query(table_id, "bigquery")
+    except ValueError as e:
+        return ValidationReport(
+            results=[],
+            total_rows=0,
+            execution_time_ms=(time.time() - start_time) * 1000,
+            engine="bigquery",
+            error_message=f"Table access error: {e}",
+        )
+    try:
         table_ref = client.get_table(table_id)
         total_rows = table_ref.num_rows
     except Exception:
         # Fallback for views or when metadata is unavailable
         try:
-            total_rows_job = client.query(f"SELECT COUNT(*) FROM `{table_id}`")
+            total_rows_job = client.query(count_sql)
             total_rows = list(total_rows_job.result())[0][0]
         except Exception as e:
             return ValidationReport(
@@ -97,7 +94,7 @@ def validate(
         try:
             executed, generated_sql = run_with_isolation(
                 runnable,
-                f"`{table_id}`",  # Enforce backticks for BQ safety
+                table_id,
                 "bigquery",
                 execute_row,
                 total_rows,
@@ -136,7 +133,6 @@ def get_validation_sql(rules, table_name, global_filter=None):
         >>> sql = get_validation_sql(rules, "my_dataset.my_table")
         >>> print(sql)
     """
-    formatted_table = _format_table_id(table_name)
     return compile_rules_to_sql(
-        rules, formatted_table, dialect="bigquery", global_filter=global_filter
+        rules, table_name, dialect="bigquery", global_filter=global_filter
     )[0]
