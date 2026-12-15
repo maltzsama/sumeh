@@ -9,6 +9,7 @@ from typing import List, Tuple, Optional
 import sqlglot
 import sqlglot.expressions as exp
 
+from sumeh.engines.sql_core.identifiers import table_expr
 from sumeh.engines.sql_core.registry import get_analyzer
 
 
@@ -123,17 +124,19 @@ def compile_rules_to_sql(
     if not projections:
         return "", []
 
-    clean_table = table_name.strip("`'\"")
-    where_ast = sqlglot.parse_one(global_filter, read=dialect) if global_filter else None
+    source = table_expr(table_name, dialect)
+    where_ast = (
+        sqlglot.parse_one(global_filter, read=dialect) if global_filter else None
+    )
     if flag_projections:
-        inner = exp.select("*", *flag_projections).from_(clean_table)
+        inner = exp.select("*", *flag_projections).from_(source.copy())
         if where_ast is not None:
             inner = inner.where(where_ast)
         query_ast = exp.select(*projections, *count_projections).from_(
             inner.subquery("_dq_src")
         )
     else:
-        query_ast = exp.select(*projections, *count_projections).from_(clean_table)
+        query_ast = exp.select(*projections, *count_projections).from_(source.copy())
         if where_ast is not None:
             query_ast = query_ast.where(where_ast)
 
