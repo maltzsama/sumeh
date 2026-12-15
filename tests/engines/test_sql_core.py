@@ -559,3 +559,124 @@ class TestValidateResultsRounding:
         res = validate_results((None,), ["r"], rules, total_rows=0)
         assert res[0].status.value == "FAIL"
         assert "NULL" in res[0].message
+
+
+# ---------------------------------------------------------------------------
+# Cross-engine semantics: generated SQL per dialect
+# ---------------------------------------------------------------------------
+
+
+class TestSemanticsSQL:
+    @staticmethod
+    def _sql(check_type, dialect, field="s", value=None):
+        from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+
+        rule = RuleDefinition(field=field, check_type=check_type, value=value)
+        return compile_rules_to_sql([rule], "t", dialect=dialect)[0]
+
+    @pytest.mark.parametrize(
+        "dialect,expected",
+        [
+            ("duckdb", "REGEXP_MATCHES("),
+            ("spark", " RLIKE "),
+            ("bigquery", "REGEXP_CONTAINS("),
+            ("trino", "REGEXP_LIKE("),
+            ("athena", "REGEXP_LIKE("),
+            ("redshift", " ~ "),
+            ("doris", "REGEXP("),
+            ("snowflake", "REGEXP_INSTR("),
+        ],
+    )
+    def test_has_pattern_uses_search_semantics(self, dialect, expected):
+        sql = self._sql("has_pattern", dialect, value="b")
+        assert expected in sql
+        if dialect == "snowflake":
+            assert "> 0" in sql
+            assert "REGEXP_LIKE" not in sql and "RLIKE" not in sql
+
+    def test_has_pattern_casts_to_text_and_ignores_null(self):
+        sql = " ".join(self._sql("has_pattern", "duckdb", value="b").split())
+        assert "s IS NULL OR" in sql
+        assert "CAST(s AS TEXT)" in sql
+
+    @pytest.mark.parametrize(
+        "check_type,value",
+        [
+            ("is_equal", 5),
+            ("is_greater_than", 0),
+            ("is_positive", None),
+            ("is_between", [0, 10]),
+            ("is_in", ["a"]),
+            ("not_in", ["a"]),
+        ],
+    )
+    def test_value_rules_ignore_null(self, check_type, value):
+        sql = " ".join(self._sql(check_type, "duckdb", field="x", value=value).split())
+        assert "x IS NULL OR" in sql
+
+    def test_column_comparison_ignores_null_on_either_side(self):
+        sql = " ".join(
+            self._sql("is_equal_than", "duckdb", field="a", value="b").split()
+        )
+        assert "a IS NULL OR b IS NULL OR" in sql
+
+    def test_is_legit_fails_null_empty_and_whitespace(self):
+        sql = " ".join(self._sql("is_legit", "duckdb").split())
+        assert "NOT s IS NULL" in sql
+        assert "TRIM(CAST(s AS TEXT)) <> ''" in sql
+
+    def test_is_unique_ignores_null_keys_and_fails_all_duplicates(self):
+        sql = " ".join(self._sql("is_unique", "duckdb", field="k").split())
+        assert "NOT ( k IS NULL ) AND COUNT(*) OVER (PARTITION BY k) > 1" in sql
+
+    def test_primary_key_fails_null_keys(self):
+        sql = " ".join(self._sql("is_primary_key", "duckdb", field="k").split())
+        assert "( k IS NULL ) OR COUNT(*) OVER (PARTITION BY k) > 1" in sql
+
+    def test_are_unique_ignores_any_null_column(self):
+        sql = " ".join(self._sql("are_unique", "duckdb", field=["a", "b"]).split())
+        assert "NOT ( a IS NULL OR b IS NULL ) AND" in sql
+
+    def test_composite_key_fails_any_null_column(self):
+        sql = " ".join(
+            self._sql("is_composite_key", "duckdb", field=["a", "b"]).split()
+        )
+        assert "( a IS NULL OR b IS NULL ) OR" in sql
+
+
+class TestRuleFilterDenominator:
+    def test_filtered_rule_emits_filtered_row_count(self):
+        rule = RuleDefinition(
+            field="x", check_type="is_positive", filter="kind = 'a'"
+        )
+        sql, _ = compile_rules_to_sql([rule], "t", dialect="duckdb")
+        assert "rule_0_total" in sql
+
+    @pytest.mark.parametrize("dialect", ["snowflake", "bigquery", "trino"])
+    def test_filtered_count_has_valid_sql_on_every_dialect(self, dialect):
+        rule = RuleDefinition(
+            field="x", check_type="is_positive", filter="kind = 'a'"
+        )
+        sql, _ = compile_rules_to_sql([rule], "t", dialect=dialect)
+        assert "*," not in sql.replace(" ", "")  # no COUNT(IFF(cond, *, NULL))
+
+    def test_fail_count_uses_filtered_rows(self):
+        import duckdb
+
+        from sumeh.engines.sql_core.runner import run_with_isolation
+
+        con = duckdb.connect()
+        con.execute(
+            "CREATE TABLE t AS SELECT * FROM (VALUES ('a', 1), ('a', -1),"
+            " ('b', -1), ('b', -2), ('b', -3), ('b', -4)) v(kind, x)"
+        )
+        rule = RuleDefinition(
+            field="x", check_type="is_positive", filter="kind = 'a'", threshold=1.0
+        )
+        results, _ = run_with_isolation(
+            [rule], "t", "duckdb", lambda q: con.execute(q).fetchone(), total_rows=6
+        )
+        (res,) = results
+        assert res.pass_rate == pytest.approx(0.5)
+        assert res.metadata["fail_count"] == 1
+        assert res.metadata["total_count"] == 2

@@ -57,6 +57,50 @@ def _window_duplicate_condition(fields: list) -> exp.Expression:
     return exp.GT(this=window, expression=exp.Literal.number(1))
 
 
+def _is_null(col: exp.Expression) -> exp.Expression:
+    return exp.Is(this=col.copy(), expression=exp.Null())
+
+
+def _ignore_null(
+    cond: exp.Expression, *cols: exp.Expression
+) -> exp.Expression:
+    """
+    Null-ignoring wrapper shared by every value rule: a row whose ``cols`` hold
+    a missing value passes (``col IS NULL OR cond``). Completeness is the job
+    of ``is_complete``.
+    """
+    guard: exp.Expression = _is_null(cols[0])
+    for col in cols[1:]:
+        guard = exp.Or(this=guard, expression=_is_null(col))
+    return exp.Or(this=guard, expression=exp.paren(cond))
+
+
+def _first_field(rule: RuleDefinition) -> str:
+    field = rule.field
+    return field[0] if isinstance(field, list) else field
+
+
+def _fields(rule: RuleDefinition) -> list:
+    return list(rule.field) if isinstance(rule.field, list) else [rule.field]
+
+
+def _or_all(items: list) -> exp.Expression:
+    out = items[0]
+    for item in items[1:]:
+        out = exp.Or(this=out, expression=item)
+    return out
+
+
+def _and_all(items: list) -> exp.Expression:
+    out = items[0]
+    for item in items[1:]:
+        out = exp.And(this=out, expression=item)
+    return out
+
+
+_KEY_CHECKS = ("is_primary_key", "is_composite_key")
+
+
 def _count_all() -> exp.Expression:
     """Generates: COUNT(*)"""
     return exp.Count(this=exp.Star())
@@ -105,42 +149,54 @@ class MultiFieldCompletenessAnalyzer(RowAnalyzer):
 # ============================================================================
 
 
-class UniquenessAnalyzer:
+def _uniqueness_fail_condition(rule: RuleDefinition) -> exp.Expression:
+    """
+    TRUE for every row that fails a uniqueness rule (all occurrences of a
+    repeated key fail).
+
+    ``is_unique`` / ``are_unique`` ignore rows with a NULL key (SQL UNIQUE
+    semantics); ``is_primary_key`` / ``is_composite_key`` fail them.
+    """
+    fields = _fields(rule)
+    null_any = _or_all([_is_null(_to_col(f)) for f in fields])
+    duplicated = _window_duplicate_condition(fields)
+    if rule.check_type in _KEY_CHECKS:
+        return exp.Or(this=exp.paren(null_any), expression=duplicated)
+    return exp.And(this=exp.Not(this=exp.paren(null_any)), expression=duplicated)
+
+
+DUP_FLAG_COLUMN = "_dq_dup"
+
+
+class _UniquenessBase:
+    """
+    Uniqueness needs a window over the whole table, which cannot live inside
+    an aggregate. The compiler therefore materializes ``row_fail_condition``
+    as a flag column in a sub-select and ``analyze`` averages that flag.
+    """
+
     @staticmethod
     def row_fail_condition(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        return _window_duplicate_condition([field])
+        return _uniqueness_fail_condition(rule)
 
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        count_distinct: exp.Expression = exp.Count(this=exp.Distinct(expressions=[col]))
-        count_all = _count_all()
-        return (
-            exp.Cast(this=count_distinct, to=exp.DataType.build("double")) / count_all
+    def analyze(
+        rule: RuleDefinition, flag: exp.Expression | None = None
+    ) -> exp.Expression:
+        flag_col = flag if flag is not None else exp.column(DUP_FLAG_COLUMN)
+        case_expr = exp.Case(
+            ifs=[exp.If(this=flag_col, true=exp.Literal.number(0.0))],
+            default=exp.Literal.number(1.0),
         )
+        return exp.Avg(this=case_expr)
 
 
-class MultiFieldUniquenessAnalyzer:
-    @staticmethod
-    def row_fail_condition(rule: RuleDefinition) -> exp.Expression:
-        fields = rule.field if isinstance(rule.field, list) else [rule.field]
-        return _window_duplicate_condition(fields)
+class UniquenessAnalyzer(_UniquenessBase):
+    pass
 
-    @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
-        fields = rule.field if isinstance(rule.field, list) else [rule.field]
-        cols = [_to_col(f) for f in fields]
-        count_distinct: exp.Expression = exp.Count(this=exp.Distinct(expressions=cols))
-        count_all = _count_all()
-        return (
-            exp.Cast(this=count_distinct, to=exp.DataType.build("double")) / count_all
-        )
+
+class MultiFieldUniquenessAnalyzer(_UniquenessBase):
+    pass
 
 
 # ============================================================================
@@ -183,7 +239,7 @@ class ComparisonAnalyzer(RowAnalyzer):
                 f"ComparisonAnalyzer: check_type '{check_type}' not implemented"
             )
 
-        return cond
+        return _ignore_null(cond, col)
 
 
 class BetweenAnalyzer(RowAnalyzer):
@@ -196,7 +252,7 @@ class BetweenAnalyzer(RowAnalyzer):
         min_val = exp.convert(rule.value[0])
         max_val = exp.convert(rule.value[1])
         cond: exp.Expression = exp.Between(this=col, low=min_val, high=max_val)
-        return cond
+        return _ignore_null(cond, col)
 
 
 class ColumnComparisonAnalyzer(RowAnalyzer):
@@ -208,7 +264,7 @@ class ColumnComparisonAnalyzer(RowAnalyzer):
         col1 = _to_col(field)
         col2 = _to_col(str(rule.value))
         cond: exp.Expression = exp.EQ(this=col1, expression=col2)
-        return cond
+        return _ignore_null(cond, col1, col2)
 
 
 # ============================================================================
@@ -230,7 +286,7 @@ class MembershipAnalyzer(RowAnalyzer):
         else:
             cond = exp.Not(this=exp.In(this=col, expressions=values))
 
-        return cond
+        return _ignore_null(cond, col)
 
 
 # ============================================================================
@@ -246,8 +302,10 @@ class PatternAnalyzer(RowAnalyzer):
             field = field[0]
         col = _to_col(field)
         pattern = exp.Literal.string(str(rule.value))
-        cond = exp.RegexpLike(this=col, expression=pattern)
-        return cond
+        # Search semantics (re.search); non-strings match their text form.
+        text = exp.Cast(this=col.copy(), to=exp.DataType.build("varchar"))
+        cond = exp.RegexpLike(this=text, expression=pattern)
+        return _ignore_null(cond, col)
 
 
 class LegitAnalyzer(RowAnalyzer):
@@ -259,7 +317,10 @@ class LegitAnalyzer(RowAnalyzer):
         col = _to_col(field)
         # FIX: expression=exp.Null() — not kind=
         is_not_null = exp.Not(this=exp.Is(this=col, expression=exp.Null()))
-        is_not_empty = exp.NEQ(this=col, expression=exp.Literal.string(""))
+        text = exp.Cast(this=col.copy(), to=exp.DataType.build("varchar"))
+        is_not_empty = exp.NEQ(
+            this=exp.Trim(this=text), expression=exp.Literal.string("")
+        )
         cond: exp.Expression = exp.And(this=is_not_null, expression=is_not_empty)
         return cond
 

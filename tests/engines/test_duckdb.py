@@ -91,10 +91,10 @@ class TestUniquenessAnalyzerSQL:
         result = UniquenessAnalyzer.analyze(rule)
         assert is_expression(result)
 
-    def test_sql_contains_distinct(self):
+    def test_sql_flags_duplicates_with_a_flag_column(self):
         rule = RuleDefinition(field="user_id", check_type="is_unique")
         sql = sql_str(UniquenessAnalyzer.analyze(rule))
-        assert "DISTINCT" in sql.upper()
+        assert "_dq_dup" in sql
 
 
 class TestComparisonAnalyzerSQL:
@@ -314,7 +314,8 @@ class TestCompileRulesToSQL:
             RuleDefinition(field="age", check_type="is_positive"),
         ]
         sql, rule_ids = compile_rules_to_sql(rules, "users", dialect="duckdb")
-        assert sql.upper().count("SELECT") == 1
+        # uniqueness adds one sub-select holding the window flag column
+        assert sql.upper().count("SELECT") == 2
         assert len(rule_ids) == 3
 
 

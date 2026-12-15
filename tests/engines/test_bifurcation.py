@@ -96,8 +96,8 @@ class TestDuckDBBifurcation:
         report = duckdb_validate(df, rules, bifurcate=True)
         good, bad = report.split()
         assert report.results[0].status == ValidationStatus.FAIL
-        assert list(good["x"]) == [1, 10]
-        assert len(bad) == 2  # -5 and the NULL row
+        assert list(good["x"].dropna()) == [1, 10]  # NULL passes (ignored)
+        assert list(bad["x"]) == [-5]
         assert len(good) + len(bad) == 4
 
     def test_invariants_with_nulls(self):
@@ -310,7 +310,7 @@ class TestPySparkBifurcation:
         assert sorted(r["id"] for r in bad.collect()) == [2, 3]
 
         report = validate(
-            sdf, [RuleDefinition(field=["cat", "x"], check_type="is_composite_key")]
+            sdf, [RuleDefinition(field=["cat", "id"], check_type="is_composite_key")]
         )
         assert report.results[0].status == ValidationStatus.PASS
         assert report.split()[1].count() == 0
