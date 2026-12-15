@@ -34,6 +34,8 @@ rules = [
 # Table-level rules (has_mean, has_sum, ...) are exact unless `tolerance` is set.
 # `tolerance` is relative (0.1 = 10%), or absolute when the expected value is 0.
 # `threshold` is the minimum pass rate and only applies to row-level rules.
+# `id` is optional (derived from the rule content when omitted) and shows up as `rule_id`.
+# `filter` is a SQL condition that limits the rows a rule applies to; SQL engines only.
 
 # OR load from a CSV using standard Pandas
 df_rules = pd.read_csv("rules.csv")

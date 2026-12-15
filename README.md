@@ -391,6 +391,8 @@ Rules are `RuleDefinition` dataclasses.
 | `min_value` / `max_value` | `Any` | Bounds for `is_between` and range rules |
 | `allowed_values` | `list` | Allowed set for membership rules |
 | `execute` | `bool` | `False` to skip without removing the rule |
+| `id` | `str` | Stable rule identifier shown as `rule_id` in results and `_dq_errors`. Derived from the rule content when omitted, so it is never empty. CSV/dict sources may use an `id` or `rule_id` column. |
+| `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter. |
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -475,7 +477,8 @@ report = pandas.validate(df, rules)
 good_df, bad_df = report.split()
 
 # good_df — original columns, _dq_errors removed
-# bad_df  — original columns + _dq_errors (list of failed rule names per row)
+# bad_df  — original columns + _dq_errors (one entry per failed rule, with
+#           rule_id, check_type, field, category, expected, actual, message, timestamp)
 
 bad_df.to_parquet("quarantine/2024-06-01.parquet")
 ```
@@ -499,10 +502,12 @@ good_df, bad_df = dask.validate(df, rules).split()
 
 # DuckDB — bifurcation at the SQL layer
 report = duckdb.validate(con=con, df="stg_orders", rules=rules, bifurcate=True)
-good_rel, bad_rel = report.split()
-# → DuckDBPyRelation, DuckDBPyRelation
-good_rel.write_parquet("clean.parquet")
+good_df, bad_df = report.split()
+# → pandas.DataFrame, pandas.DataFrame (report.df has every row plus _dq_errors)
+good_df.to_parquet("clean.parquet")
 ```
+
+Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected.
 
 > Aggregation rules (`has_mean`, `has_cardinality`, etc.) are table-level checks — they are evaluated and reported, but they have no row-level counterpart and do not affect which rows end up in `bad_df`.
 
