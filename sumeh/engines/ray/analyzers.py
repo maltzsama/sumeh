@@ -11,7 +11,10 @@ Strategy:
 
 import pandas as pd
 
+from sumeh.core import clock
+from sumeh.core.logic.dates import parse_rule_dates
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.pandas.dates import date_fail_mask
 
 def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
     """
@@ -190,109 +193,39 @@ class LegitAnalyzer:
 
 
 # ============================================================================
-# DATE
+# DATE (calendar-date semantics, shared with the pandas engine)
 # ============================================================================
+
+
+def _date_fail_count(ds, rule: RuleDefinition):
+    """Count date-rule failures (``today`` is read once, here)."""
+    field, check, value, today = rule.field, rule.check_type, rule.value, clock.today()
+    parse_rule_dates(check, value)  # fail fast on an invalid rule value
+
+    def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
+        mask = date_fail_mask(batch[field], check, value, today)
+        return pd.DataFrame({"fail_count": [int(mask.sum())]})
+
+    result = ds.map_batches(count_failures, batch_format="pandas")
+    return result.sum("fail_count")
 
 
 class DateAnalyzer:
     @staticmethod
     def analyze(ds, rule: RuleDefinition):
-        """Count date validation failures."""
-        field = rule.field
-        check_type = rule.check_type
-
-        def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
-            col = pd.to_datetime(batch[field], errors="coerce")
-            col_normalized = col.dt.normalize()
-            today = pd.Timestamp.now().normalize()
-
-            if check_type == "is_today":
-                fail_mask = col_normalized != today
-            elif check_type in ["is_yesterday", "is_t_minus_1"]:
-                fail_mask = col_normalized != (today - pd.Timedelta(days=1))
-            elif check_type == "is_t_minus_2":
-                fail_mask = col_normalized != (today - pd.Timedelta(days=2))
-            elif check_type == "is_t_minus_3":
-                fail_mask = col_normalized != (today - pd.Timedelta(days=3))
-            elif check_type == "is_past_date":
-                fail_mask = col_normalized >= today
-            elif check_type == "is_future_date":
-                fail_mask = col_normalized <= today
-            elif check_type == "is_on_weekday":
-                fail_mask = col.dt.weekday >= 5
-            elif check_type == "is_on_weekend":
-                fail_mask = col.dt.weekday < 5
-            elif check_type == "is_on_monday":
-                fail_mask = col.dt.weekday != 0
-            elif check_type == "is_on_tuesday":
-                fail_mask = col.dt.weekday != 1
-            elif check_type == "is_on_wednesday":
-                fail_mask = col.dt.weekday != 2
-            elif check_type == "is_on_thursday":
-                fail_mask = col.dt.weekday != 3
-            elif check_type == "is_on_friday":
-                fail_mask = col.dt.weekday != 4
-            elif check_type == "is_on_saturday":
-                fail_mask = col.dt.weekday != 5
-            elif check_type == "is_on_sunday":
-                fail_mask = col.dt.weekday != 6
-            else:
-                fail_mask = pd.Series([False] * len(batch))
-
-            fail_count = fail_mask.sum()
-            return pd.DataFrame({"fail_count": [fail_count]})
-
-        result = ds.map_batches(count_failures, batch_format="pandas")
-        total_fails = result.sum("fail_count")
-
-        return total_fails
+        return _date_fail_count(ds, rule)
 
 
 class DateBetweenAnalyzer:
     @staticmethod
     def analyze(ds, rule: RuleDefinition):
-        """Count dates outside range."""
-        field = rule.field
-        start, end = rule.value
-
-        def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
-            col = pd.to_datetime(batch[field], errors="coerce")
-            start_ts = pd.Timestamp(start)
-            end_ts = pd.Timestamp(end)
-            fail_mask = (col < start_ts) | (col > end_ts)
-            fail_count = fail_mask.sum()
-            return pd.DataFrame({"fail_count": [fail_count]})
-
-        result = ds.map_batches(count_failures, batch_format="pandas")
-        total_fails = result.sum("fail_count")
-
-        return total_fails
+        return _date_fail_count(ds, rule)
 
 
 class DateComparisonAnalyzer:
     @staticmethod
     def analyze(ds, rule: RuleDefinition):
-        """Count date comparison failures."""
-        field = rule.field
-        check_type = rule.check_type
-        target = rule.value
-
-        def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
-            col = pd.to_datetime(batch[field], errors="coerce")
-            target_ts = pd.Timestamp(target)
-
-            if check_type == "is_date_after":
-                fail_mask = col <= target_ts
-            else:  # is_date_before
-                fail_mask = col >= target_ts
-
-            fail_count = fail_mask.sum()
-            return pd.DataFrame({"fail_count": [fail_count]})
-
-        result = ds.map_batches(count_failures, batch_format="pandas")
-        total_fails = result.sum("fail_count")
-
-        return total_fails
+        return _date_fail_count(ds, rule)
 
 
 # ============================================================================

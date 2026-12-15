@@ -10,7 +10,10 @@ Strategy:
 import dask.dataframe as dd
 import pandas as pd
 
+from sumeh.core import clock
+from sumeh.core.logic.dates import parse_rule_dates
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.pandas.dates import date_fail_mask
 
 def _fail_count(fail_mask, *columns):
     """
@@ -191,82 +194,37 @@ class LegitAnalyzer:
 
 
 # ============================================================================
-# DATE & TIME (Timezone Naive Normalization)
+# DATE & TIME (calendar-date semantics, shared with the pandas engine)
 # ============================================================================
+
+
+def _date_fail_count(df: dd.DataFrame, rule: RuleDefinition):
+    """Lazy count of rows failing a date rule (``today`` is read once, here)."""
+    check, value, today = rule.check_type, rule.value, clock.today()
+    parse_rule_dates(check, value)  # fail fast on an invalid rule value
+
+    def fail_mask(part: pd.Series) -> pd.Series:
+        return date_fail_mask(part, check, value, today)
+
+    return df[rule.field].map_partitions(fail_mask, meta=(rule.field, "bool")).sum()
 
 
 class DateAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        # Convert to datetime (lazy)
-        col = dd.to_datetime(df[rule.field], errors="coerce")
-
-        # Normalize to midnight for date comparison
-        col_normalized = col.dt.normalize()
-        today = pd.Timestamp.now().normalize()
-
-        check = rule.check_type
-
-        if check == "is_today":
-            fail_mask = col_normalized != today
-        elif check in ["is_yesterday", "is_t_minus_1"]:
-            fail_mask = col_normalized != (today - pd.Timedelta(days=1))
-        elif check == "is_past_date":
-            fail_mask = col_normalized >= today
-        elif check == "is_future_date":
-            fail_mask = col_normalized <= today
-        elif check == "is_on_weekend":
-            fail_mask = col.dt.weekday < 5
-        elif check == "is_on_weekday":
-            fail_mask = col.dt.weekday >= 5
-        # Weekday checks (0=Mon, 6=Sun)
-        elif check == "is_on_monday":
-            fail_mask = col.dt.weekday != 0
-        elif check == "is_on_tuesday":
-            fail_mask = col.dt.weekday != 1
-        elif check == "is_on_wednesday":
-            fail_mask = col.dt.weekday != 2
-        elif check == "is_on_thursday":
-            fail_mask = col.dt.weekday != 3
-        elif check == "is_on_friday":
-            fail_mask = col.dt.weekday != 4
-        elif check == "is_on_saturday":
-            fail_mask = col.dt.weekday != 5
-        elif check == "is_on_sunday":
-            fail_mask = col.dt.weekday != 6
-        else:
-            return 0
-
-        return fail_mask.sum()
+        return _date_fail_count(df, rule)
 
 
 class DateBetweenAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col = dd.to_datetime(df[rule.field], errors="coerce")
-        start = pd.Timestamp(rule.value[0])
-        end = pd.Timestamp(rule.value[1])
-
-        # Fail if outside bounds
-        fail_mask = (col < start) | (col > end)
-        return fail_mask.sum()
+        return _date_fail_count(df, rule)
 
 
 class DateComparisonAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col = dd.to_datetime(df[rule.field], errors="coerce")
-        target = pd.Timestamp(rule.value)
-        check = rule.check_type
-
-        if check == "is_date_after":
-            # Fail if Date <= Target
-            fail_mask = col <= target
-        else:  # is_date_before
-            # Fail if Date >= Target
-            fail_mask = col >= target
-
-        return fail_mask.sum()
+        return _date_fail_count(df, rule)
 
 
 # ============================================================================
