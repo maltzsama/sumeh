@@ -54,7 +54,7 @@ def validate(
         if not rule.is_applicable_for_level("ROW"):
             validation_results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -70,7 +70,7 @@ def validate(
         if not analyzer:
             validation_results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -132,7 +132,7 @@ def validate(
         except Exception as e:
             validation_results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,

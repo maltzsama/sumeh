@@ -4,15 +4,23 @@ No file reading magic. User must provide loaded object or table name.
 """
 
 import time
+from datetime import datetime, timezone
 from typing import List, Union, Any, Optional
 
 import duckdb
+import sqlglot
+import sqlglot.expressions as exp
 
 from sumeh.core.engine_support import merge_results, split_skipped
-from sumeh.core.models.validation import ValidationReport, ValidationStatus
+from sumeh.core.models.validation import (
+    ValidationLevel,
+    ValidationReport,
+    ValidationStatus,
+)
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.duckdb.validator import ValidatedDuckDBDataFrame
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.registry import row_fail_condition
 from sumeh.engines.sql_core.runner import run_with_isolation
 
 
@@ -68,7 +76,6 @@ def validate(
             con = connection
             table_name = df
             try:
-
                 total_rows = _fetch_scalar(
                     con=con, sql=f"SELECT COUNT(*) FROM {table_name}"
                 )
@@ -92,7 +99,7 @@ def validate(
             )
 
         # --- SQL aggregated validation (single query, per-rule isolation on failure) ---
-        runnable, skipped = split_skipped(rules)
+        runnable, skipped = split_skipped(rules, supports_filter=True)
         executed: list = []
         if runnable:
             executed, generated_sql = run_with_isolation(
@@ -107,7 +114,7 @@ def validate(
         # --- Bifurcation (optional) ---
         df_validated = None
         if bifurcate:
-            df_validated = _bifurcate(con, table_name, runnable, results)
+            df_validated = _bifurcate(con, table_name, rules, results)
 
         return ValidationReport(
             results=results,
@@ -134,50 +141,109 @@ def validate(
                 pass
 
 
+_ERROR_FIELDS = (
+    "rule_id",
+    "check_type",
+    "field",
+    "category",
+    "expected",
+    "actual",
+    "message",
+    "timestamp",
+)
+_ERROR_STRUCT_TYPE = "STRUCT({})".format(
+    ", ".join(f"{name} VARCHAR" for name in _ERROR_FIELDS)
+)
+
+
+def _sql_str(value: Any) -> str:
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _pair_results_with_rules(rules: List[RuleDefinition], results: list):
+    """Pair each result with its rule: positionally, else by (unique) rule id."""
+    if len(rules) == len(results):
+        return list(zip(rules, results, strict=True))
+    by_id = {r.id: r for r in rules}
+    return [(by_id[res.rule_id], res) for res in results if res.rule_id in by_id]
+
+
 def _bifurcate(
     con: duckdb.DuckDBPyConnection,
     table_name: str,
     rules: List[RuleDefinition],
     results: list,
 ) -> ValidatedDuckDBDataFrame:
+    """
+    Build the validated frame: every input row plus a ``_dq_errors`` list of
+    structs, one per FAIL row-level rule the row violates.
 
-    from sumeh.engines.sql_core.registry import get_analyzer
-    import sqlglot.expressions as exp
+    The per-row predicate comes from the same analyzer condition as the metric
+    (NULL counts as failing), so flagged rows per rule match the rule's fail
+    count; every row lands in exactly one of good/bad.
+    """
+    fail_selects: List[str] = []
+    structs: List[str] = []
+    timestamp = datetime.now(timezone.utc).isoformat()
 
-    rule_map = {getattr(r, "id", None) or f"{r.check_type}:{r.field}": r for r in rules}
-
-    fail_conditions = []
-
-    for result in results:
-        if result.status != ValidationStatus.FAIL:
+    for rule, result in _pair_results_with_rules(rules, results):
+        if (
+            result.status != ValidationStatus.FAIL
+            or result.level != ValidationLevel.ROW
+        ):
             continue
-        rule = rule_map.get(str(result.rule_id))
-        if not rule:
+        fail_cond = row_fail_condition(rule)
+        if fail_cond is None:
             continue
+        if rule.filter:
+            row_filter = exp.Coalesce(
+                this=sqlglot.parse_one(rule.filter, read="duckdb"),
+                expressions=[exp.false()],
+            )
+            fail_cond = exp.And(
+                this=exp.paren(row_filter), expression=exp.paren(fail_cond)
+            )
 
-        analyzer = get_analyzer(rule.check_type)
-        if not analyzer:
-            continue
+        flag = f"__sumeh_fail_{len(fail_selects)}"
+        fail_selects.append(f"{fail_cond.sql(dialect='duckdb')} AS {flag}")
+        values = (
+            result.rule_id,
+            result.check_type,
+            result.field,
+            result.category,
+            result.expected_value,
+            result.actual_value,
+            result.message,
+            timestamp,
+        )
+        struct = ", ".join(
+            f"{name}: {_sql_str(value)}"
+            for name, value in zip(_ERROR_FIELDS, values, strict=True)
+        )
+        structs.append(f"CASE WHEN {flag} THEN {{{struct}}} END")
 
-        pass_rate_expr = analyzer.analyze(rule)
+    columns = [row[0] for row in con.execute(f"DESCRIBE {table_name}").fetchall()]
+    exclude = " EXCLUDE (_dq_errors)" if "_dq_errors" in columns else ""
 
-        try:
-            condition = pass_rate_expr.this.ifs[0].this  # o pass condition
-            fail_cond = exp.Not(this=condition).sql(dialect="duckdb")
-            fail_conditions.append(fail_cond)
-        except Exception:
-            continue
+    if structs:
+        errors = f"list_filter([{', '.join(structs)}], x -> x IS NOT NULL)"
+        sql = (
+            f"SELECT * EXCLUDE ({', '.join(f'__sumeh_fail_{i}' for i in range(len(structs)))}),"
+            f" {errors} AS _dq_errors FROM ("
+            f"SELECT *{exclude}, {', '.join(fail_selects)} FROM {table_name})"
+        )
+    else:
+        sql = (
+            f"SELECT *{exclude}, CAST([] AS {_ERROR_STRUCT_TYPE}[]) AS _dq_errors "
+            f"FROM {table_name}"
+        )
 
-    if not fail_conditions:
-        good = con.execute(f"SELECT * FROM {table_name}").df()
-        bad = con.execute(f"SELECT * FROM {table_name} WHERE 1=0").df()
-        return ValidatedDuckDBDataFrame(good, bad)
-
-    combined = " OR ".join(f"({c})" for c in fail_conditions)
-    good = con.execute(f"SELECT * FROM {table_name} WHERE NOT ({combined})").df()
-    bad = con.execute(f"SELECT * FROM {table_name} WHERE {combined}").df()
-
-    return ValidatedDuckDBDataFrame(good, bad)
+    validated = con.execute(sql).df()
+    validated["_dq_errors"] = [
+        [dict(e) for e in errs] if errs is not None else []
+        for errs in validated["_dq_errors"]
+    ]
+    return ValidatedDuckDBDataFrame(validated)
 
 
 def get_validation_sql(rules, table_name, global_filter=None):

@@ -186,7 +186,7 @@ def _create_skipped_result(
     rule: RuleDefinition, level: str, reason: str
 ) -> ValidationResult:
     return ValidationResult(
-        rule_id=getattr(rule, "id", ""),
+        rule_id=rule.id or "",
         level=ValidationLevel[level],
         category=rule.category or "unknown",
         check_type=rule.check_type,
@@ -200,7 +200,7 @@ def _create_error_result(
     rule: RuleDefinition, level: str, message: str
 ) -> ValidationResult:
     return ValidationResult(
-        rule_id=getattr(rule, "id", ""),
+        rule_id=rule.id or "",
         level=ValidationLevel[level],
         category=rule.category or "unknown",
         check_type=rule.check_type,

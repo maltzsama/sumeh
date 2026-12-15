@@ -12,6 +12,26 @@ import sqlglot.expressions as exp
 from sumeh.engines.sql_core.registry import get_analyzer
 
 
+def _apply_filter(
+    expression: exp.Expression, condition: exp.Expression
+) -> exp.Expression:
+    """
+    Restrict every aggregate in ``expression`` to rows matching ``condition``
+    (``AGG(...) FILTER (WHERE condition)``). Ratios such as
+    ``COUNT(x) / COUNT(*)`` get the filter on each aggregate; sqlglot rewrites
+    FILTER to CASE WHEN for dialects without native support.
+    """
+
+    def wrap(node: exp.Expression) -> exp.Expression:
+        return exp.Filter(this=node, expression=exp.Where(this=condition.copy()))
+
+    if isinstance(expression, exp.AggFunc):
+        return wrap(expression)
+    for node in list(expression.find_all(exp.AggFunc)):
+        node.replace(wrap(node.copy()))
+    return expression
+
+
 def compile_rules_to_sql(
     rules: List,
     table_name: str,
@@ -41,16 +61,14 @@ def compile_rules_to_sql(
 
         expression_ast = analyzer.analyze(rule)
 
-        if hasattr(rule, "filter") and rule.filter:
-            filter_condition = sqlglot.parse_one(rule.filter)
-            expression_ast = exp.Filter(
-                this=expression_ast, expression=exp.Where(this=filter_condition)
-            )
+        if rule.filter:
+            filter_condition = sqlglot.parse_one(rule.filter, read=dialect)
+            expression_ast = _apply_filter(expression_ast, filter_condition)
 
-        r_id = getattr(rule, "id", None) or f"{rule.check_type}:{rule.field}"
+        r_id = rule.id or f"{rule.check_type}:{rule.field}"
         rule_ids.append(r_id)
 
-        safe_alias = f"rule_{len(rule_ids)-1}"
+        safe_alias = f"rule_{len(rule_ids) - 1}"
         projections.append(expression_ast.as_(safe_alias))
 
     if not projections:
@@ -60,7 +78,7 @@ def compile_rules_to_sql(
     query_ast = exp.select(*projections).from_(clean_table)
 
     if global_filter:
-        where_ast = sqlglot.parse_one(global_filter)
+        where_ast = sqlglot.parse_one(global_filter, read=dialect)
         query_ast = query_ast.where(where_ast)
 
     sql = query_ast.sql(dialect=dialect, pretty=True)

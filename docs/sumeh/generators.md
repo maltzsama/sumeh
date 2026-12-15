@@ -54,6 +54,8 @@ CREATE TABLE rules (
     value         TEXT,
     threshold     FLOAT        DEFAULT 1.0,
     tolerance     FLOAT,
+    rule_id       VARCHAR(255),
+    filter        TEXT,
     execute       BOOLEAN      DEFAULT TRUE,
     created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP

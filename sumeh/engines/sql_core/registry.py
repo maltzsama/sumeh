@@ -6,6 +6,10 @@ Maps check_types to:
 2. Constraint (Validates the result against the rule)
 """
 
+from typing import Optional
+
+import sqlglot.expressions as exp
+
 from sumeh.core.logic.comparators import (
     CompletenessConstraint,
     MultiFieldCompletenessConstraint,
@@ -13,6 +17,7 @@ from sumeh.core.logic.comparators import (
     GenericConstraint,
     AggregationConstraint,
 )
+from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.analyzers import (
     CompletenessAnalyzer,
     MultiFieldCompletenessAnalyzer,
@@ -126,6 +131,29 @@ def get_analyzer(check_type: str):
     """Returns the Analyzer class for generating SQL AST."""
     entry = VALIDATION_REGISTRY.get(check_type)
     return entry[0] if entry else None
+
+
+def row_fail_condition(rule: RuleDefinition) -> Optional[exp.Expression]:
+    """
+    Boolean predicate that is TRUE for every row failing ``rule``.
+
+    Never NULL: ``NOT COALESCE(pass_condition, FALSE)`` for row-local rules
+    (consistent with the pass-rate metric, where NULL counts as failing) and a
+    window predicate for uniqueness rules. Returns None for rules that cannot
+    be attributed to individual rows (table-level, no analyzer).
+    """
+    analyzer = get_analyzer(rule.check_type)
+    if analyzer is None:
+        return None
+    if hasattr(analyzer, "row_fail_condition"):
+        return analyzer.row_fail_condition(rule)
+    if hasattr(analyzer, "row_condition"):
+        return exp.Not(
+            this=exp.Coalesce(
+                this=analyzer.row_condition(rule), expressions=[exp.false()]
+            )
+        )
+    return None
 
 
 def get_constraint(check_type: str):

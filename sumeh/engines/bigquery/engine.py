@@ -64,7 +64,7 @@ def validate(
         client = bigquery.Client(project=project_id, location=location)
 
     # 2. Rules with execute=False are never compiled or executed
-    runnable, skipped = split_skipped(rules)
+    runnable, skipped = split_skipped(rules, supports_filter=True)
 
     # 3. GET TOTAL ROWS (fast metadata check)
     try:

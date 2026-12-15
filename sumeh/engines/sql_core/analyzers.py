@@ -32,6 +32,31 @@ def _pass_rate(condition: exp.Expression) -> exp.Expression:
     return exp.Avg(this=case_expr)
 
 
+class RowAnalyzer:
+    """
+    Base for row-level analyzers.
+
+    Subclasses define ``row_condition(rule)``: the boolean PASS condition of a
+    single row. The aggregate metric (``analyze``) and the row-level failure
+    predicate used for bifurcation (:func:`row_fail_condition`) are both built
+    from it, so they cannot disagree. A NULL condition counts as failing.
+    """
+
+    @staticmethod
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
+        raise NotImplementedError
+
+    @classmethod
+    def analyze(cls, rule: RuleDefinition) -> exp.Expression:
+        return _pass_rate(cls.row_condition(rule))
+
+
+def _window_duplicate_condition(fields: list) -> exp.Expression:
+    """COUNT(*) OVER (PARTITION BY fields) > 1: the row shares its key."""
+    window = exp.Window(this=_count_all(), partition_by=[_to_col(f) for f in fields])
+    return exp.GT(this=window, expression=exp.Literal.number(1))
+
+
 def _count_all() -> exp.Expression:
     """Generates: COUNT(*)"""
     return exp.Count(this=exp.Star())
@@ -44,6 +69,13 @@ def _count_all() -> exp.Expression:
 
 class CompletenessAnalyzer:
     @staticmethod
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
+        field = rule.field
+        if isinstance(field, list):
+            field = field[0]
+        return exp.Not(this=exp.Is(this=_to_col(field), expression=exp.Null()))
+
+    @staticmethod
     def analyze(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
@@ -54,9 +86,9 @@ class CompletenessAnalyzer:
         return exp.Cast(this=count_val, to=exp.DataType.build("double")) / count_all
 
 
-class MultiFieldCompletenessAnalyzer:
+class MultiFieldCompletenessAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         fields = rule.field if isinstance(rule.field, list) else [rule.field]
         # FIX: expression=exp.Null() — not kind=
         conditions = [
@@ -65,7 +97,7 @@ class MultiFieldCompletenessAnalyzer:
         final_condition: exp.Expression = conditions[0]
         for c in conditions[1:]:
             final_condition = exp.And(this=final_condition, expression=c)
-        return _pass_rate(final_condition)
+        return final_condition
 
 
 # ============================================================================
@@ -74,6 +106,13 @@ class MultiFieldCompletenessAnalyzer:
 
 
 class UniquenessAnalyzer:
+    @staticmethod
+    def row_fail_condition(rule: RuleDefinition) -> exp.Expression:
+        field = rule.field
+        if isinstance(field, list):
+            field = field[0]
+        return _window_duplicate_condition([field])
+
     @staticmethod
     def analyze(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
@@ -88,6 +127,11 @@ class UniquenessAnalyzer:
 
 
 class MultiFieldUniquenessAnalyzer:
+    @staticmethod
+    def row_fail_condition(rule: RuleDefinition) -> exp.Expression:
+        fields = rule.field if isinstance(rule.field, list) else [rule.field]
+        return _window_duplicate_condition(fields)
+
     @staticmethod
     def analyze(rule: RuleDefinition) -> exp.Expression:
         fields = rule.field if isinstance(rule.field, list) else [rule.field]
@@ -104,9 +148,9 @@ class MultiFieldUniquenessAnalyzer:
 # ============================================================================
 
 
-class ComparisonAnalyzer:
+class ComparisonAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -139,12 +183,12 @@ class ComparisonAnalyzer:
                 f"ComparisonAnalyzer: check_type '{check_type}' not implemented"
             )
 
-        return _pass_rate(cond)
+        return cond
 
 
-class BetweenAnalyzer:
+class BetweenAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -152,19 +196,19 @@ class BetweenAnalyzer:
         min_val = exp.convert(rule.value[0])
         max_val = exp.convert(rule.value[1])
         cond: exp.Expression = exp.Between(this=col, low=min_val, high=max_val)
-        return _pass_rate(cond)
+        return cond
 
 
-class ColumnComparisonAnalyzer:
+class ColumnComparisonAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
         col1 = _to_col(field)
         col2 = _to_col(str(rule.value))
         cond: exp.Expression = exp.EQ(this=col1, expression=col2)
-        return _pass_rate(cond)
+        return cond
 
 
 # ============================================================================
@@ -172,9 +216,9 @@ class ColumnComparisonAnalyzer:
 # ============================================================================
 
 
-class MembershipAnalyzer:
+class MembershipAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -186,7 +230,7 @@ class MembershipAnalyzer:
         else:
             cond = exp.Not(this=exp.In(this=col, expressions=values))
 
-        return _pass_rate(cond)
+        return cond
 
 
 # ============================================================================
@@ -194,21 +238,21 @@ class MembershipAnalyzer:
 # ============================================================================
 
 
-class PatternAnalyzer:
+class PatternAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
         col = _to_col(field)
         pattern = exp.Literal.string(str(rule.value))
         cond = exp.RegexpLike(this=col, expression=pattern)
-        return _pass_rate(cond)
+        return cond
 
 
-class LegitAnalyzer:
+class LegitAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -217,7 +261,7 @@ class LegitAnalyzer:
         is_not_null = exp.Not(this=exp.Is(this=col, expression=exp.Null()))
         is_not_empty = exp.NEQ(this=col, expression=exp.Literal.string(""))
         cond: exp.Expression = exp.And(this=is_not_null, expression=is_not_empty)
-        return _pass_rate(cond)
+        return cond
 
 
 # ============================================================================
@@ -225,15 +269,15 @@ class LegitAnalyzer:
 # ============================================================================
 
 
-class SatisfiesAnalyzer:
+class SatisfiesAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         """
         Parses rule.value as a raw SQL condition via SQLGlot.
         Input sanitization is the caller's responsibility.
         """
         cond = sqlglot.condition(str(rule.value))
-        return _pass_rate(cond)
+        return cond
 
 
 # ============================================================================
@@ -241,9 +285,9 @@ class SatisfiesAnalyzer:
 # ============================================================================
 
 
-class DateAnalyzer:
+class DateAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -306,10 +350,10 @@ class DateAnalyzer:
                 f"DateAnalyzer: check_type '{check_type}' not implemented"
             )
 
-        return _pass_rate(cond)
+        return cond
 
 
-class WeekdayAnalyzer:
+class WeekdayAnalyzer(RowAnalyzer):
     """
     Handles is_on_monday … is_on_sunday.
 
@@ -332,7 +376,7 @@ class WeekdayAnalyzer:
     }
 
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -344,10 +388,10 @@ class WeekdayAnalyzer:
             )
         dow = exp.DayOfWeek(this=col)
         cond: exp.Expression = exp.EQ(this=dow, expression=exp.Literal.number(day_num))
-        return _pass_rate(cond)
+        return cond
 
 
-class ValidateDateFormatAnalyzer:
+class ValidateDateFormatAnalyzer(RowAnalyzer):
     """
     Checks that a column can be safely parsed as DATE.
     Transpiles to:
@@ -358,19 +402,19 @@ class ValidateDateFormatAnalyzer:
     """
 
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
         col = _to_col(field)
         try_cast = exp.TryCast(this=col, to=exp.DataType.build("date"))
         is_null = exp.Is(this=try_cast, expression=exp.Null())
-        return _pass_rate(exp.Not(this=is_null))
+        return exp.Not(this=is_null)
 
 
-class DateBetweenAnalyzer:
+class DateBetweenAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -382,12 +426,12 @@ class DateBetweenAnalyzer:
             this=exp.Literal.string(str(rule.value[1])), to=exp.DataType.build("date")
         )
         cond: exp.Expression = exp.Between(this=col, low=start, high=end)
-        return _pass_rate(cond)
+        return cond
 
 
-class DateComparisonAnalyzer:
+class DateComparisonAnalyzer(RowAnalyzer):
     @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
@@ -399,7 +443,7 @@ class DateComparisonAnalyzer:
             cond: exp.Expression = exp.GT(this=col, expression=target)
         else:
             cond = exp.LT(this=col, expression=target)
-        return _pass_rate(cond)
+        return cond
 
 
 # ============================================================================
