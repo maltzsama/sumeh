@@ -1,0 +1,194 @@
+"""
+Cross-engine conformance: one data matrix, one rule set, the same results.
+
+The expected numbers are fixed by the maintainer's specification (see
+docs/sumeh/core/rules.md) and are NOT derived from any engine.
+"""
+
+import pandas as pd
+import pytest
+
+from sumeh.core.models.validation import ValidationStatus
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+DATA = {
+    "id": [1, 2, 3, 4, 5, 6],
+    "x": [1.0, -5.0, None, 10.0, 0.0, 5.0],
+    "s": ["abc", "xbz", None, "ABC", "  ", "b"],
+    "k": [1, 1, 2, None, None, 3],
+    "k2": [1, 1, 1, 2, 3, 4],
+}
+
+# name -> (check_type, field, value, pass_rate, failing ids)
+CASES = {
+    "is_complete_x": ("is_complete", "x", None, 5 / 6, {3}),
+    "are_complete_x_s": ("are_complete", ["x", "s"], None, 5 / 6, {3}),
+    "is_greater_than_x_0": ("is_greater_than", "x", 0, 4 / 6, {2, 5}),
+    "is_positive_x": ("is_positive", "x", None, 4 / 6, {2, 5}),
+    "is_equal_x_5": ("is_equal", "x", 5.0, 2 / 6, {1, 2, 4, 5}),
+    "is_between_x_0_10": ("is_between", "x", [0, 10], 5 / 6, {2}),
+    "has_pattern_s_b": ("has_pattern", "s", "b", 4 / 6, {4, 5}),
+    "has_pattern_s_caret_a": ("has_pattern", "s", "^a", 2 / 6, {2, 4, 5, 6}),
+    "is_in_s": ("is_in", "s", ["abc", "ABC"], 3 / 6, {2, 5, 6}),
+    "not_in_s": ("not_in", "s", ["abc"], 5 / 6, {1}),
+    "is_legit_s": ("is_legit", "s", None, 4 / 6, {3, 5}),
+    "is_unique_k2": ("is_unique", "k2", None, 3 / 6, {1, 2, 3}),
+    "is_unique_k": ("is_unique", "k", None, 4 / 6, {1, 2}),
+    "is_primary_key_k": ("is_primary_key", "k", None, 2 / 6, {1, 2, 4, 5}),
+    "is_composite_key_k2_s": ("is_composite_key", ["k2", "s"], None, 5 / 6, {3}),
+    "are_unique_k2_s": ("are_unique", ["k2", "s"], None, 6 / 6, set()),
+}
+
+
+def _rule(name):
+    check, field, value, _, _ = CASES[name]
+    return RuleDefinition(
+        id=name, field=field, check_type=check, value=value, threshold=1.0
+    )
+
+
+def _pandas_frame():
+    df = pd.DataFrame(DATA)
+    df["k"] = df["k"].astype("Int64")
+    return df
+
+
+def _failing_ids(bad, rule_id):
+    """Ids in the bad frame whose _dq_errors mention ``rule_id``."""
+    if hasattr(bad, "toPandas"):  # pyspark
+        bad = bad.toPandas()
+    elif hasattr(bad, "to_pandas"):  # polars
+        bad = bad.to_pandas()
+    return {
+        int(row["id"])
+        for _, row in bad.iterrows()
+        if any(e["rule_id"] == rule_id for e in row["_dq_errors"])
+    }
+
+
+def _run_pandas(rule):
+    from sumeh.engines.pandas import validate
+
+    report = validate(_pandas_frame(), [rule])
+    return report, report.split()[1]
+
+
+def _run_polars(rule):
+    pl = pytest.importorskip("polars")
+    from sumeh.engines.polars import validate
+
+    df = pl.DataFrame(DATA, schema_overrides={"k": pl.Int64})
+    report = validate(df, [rule])
+    return report, report.split()[1]
+
+
+def _run_duckdb(rule):
+    pytest.importorskip("duckdb")
+    from sumeh.engines.duckdb.engine import validate
+
+    report = validate(_pandas_frame(), [rule], bifurcate=True)
+    return report, report.split()[1]
+
+
+def _run_dask(rule):
+    dd = pytest.importorskip("dask.dataframe")
+    from sumeh.engines.dask import validate
+
+    report = validate(dd.from_pandas(_pandas_frame(), npartitions=2), [rule])
+    return report, None
+
+
+@pytest.fixture(scope="module")
+def spark():
+    pyspark_sql = pytest.importorskip("pyspark.sql")
+    session = (
+        pyspark_sql.SparkSession.builder.master("local[1]")
+        .appName("sumeh-conformance")
+        .config("spark.ui.enabled", "false")
+        .config("spark.sql.shuffle.partitions", "1")
+        .getOrCreate()
+    )
+    yield session
+    session.stop()
+
+
+def _run_pyspark(rule, spark):
+    from sumeh.engines.pyspark import validate
+
+    rows = list(
+        zip(
+            DATA["id"],
+            DATA["x"],
+            DATA["s"],
+            DATA["k"],
+            DATA["k2"],
+            strict=True,
+        )
+    )
+    sdf = spark.createDataFrame(
+        rows, schema="id long, x double, s string, k long, k2 long"
+    )
+    report = validate(sdf, [rule])
+    return report, report.split()[1]
+
+
+def _check(report, bad, name):
+    _, _, _, rate, failing = CASES[name]
+    (result,) = report.results
+    assert result.status != ValidationStatus.ERROR, result.message
+    assert result.pass_rate == pytest.approx(rate)
+    expected_status = ValidationStatus.PASS if rate >= 1.0 else ValidationStatus.FAIL
+    assert result.status == expected_status
+    if bad is not None and failing:
+        assert _failing_ids(bad, name) == failing
+    elif bad is not None:
+        assert (bad.count() if hasattr(bad, "toPandas") else len(bad)) == 0
+
+
+@pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb", "dask"])
+@pytest.mark.parametrize("name", list(CASES))
+def test_conformance(engine, name):
+    runner = {
+        "pandas": _run_pandas,
+        "polars": _run_polars,
+        "duckdb": _run_duckdb,
+        "dask": _run_dask,
+    }[engine]
+    report, bad = runner(_rule(name))
+    _check(report, bad, name)
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_conformance_pyspark(name, spark):
+    report, bad = _run_pyspark(_rule(name), spark)
+    _check(report, bad, name)
+
+
+# ---------------------------------------------------------------------------
+# Ray (Dataset mocked; Ray has no uniqueness rules, so those are not run)
+# ---------------------------------------------------------------------------
+
+
+class _MockDataset:
+    def __init__(self, df):
+        self._df = df
+
+    def map_batches(self, fn, batch_format="pandas"):
+        return _MockDataset(fn(self._df))
+
+    def sum(self, col):
+        return float(self._df[col].sum())
+
+    def count(self):
+        return len(self._df)
+
+
+RAY_CASES = [n for n, c in CASES.items() if "unique" not in c[0] and "key" not in c[0]]
+
+
+@pytest.mark.parametrize("name", RAY_CASES)
+def test_conformance_ray(name):
+    from sumeh.engines.ray import validate
+
+    report = validate(_MockDataset(_pandas_frame()), [_rule(name)])
+    _check(report, None, name)

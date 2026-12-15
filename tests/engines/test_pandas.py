@@ -621,21 +621,21 @@ class TestPandasValidate:
 
 
 class TestPatternMissingValues:
-    def test_nan_is_not_matched_as_string(self):
+    def test_nan_is_ignored_not_matched_as_string(self):
         import numpy as np
 
         df = pd.DataFrame({"a": [np.nan, "abc"]})
         rule = RuleDefinition(field="a", check_type="has_pattern", value="^[a-z]+$")
         metric = PatternAnalyzer.analyze(df, rule)
-        assert metric.value == 0.5
-        assert metric.affected_row_ids == [0]
+        assert metric.value == 1.0  # missing value passes
+        assert metric.affected_row_ids == []
 
-    def test_none_is_not_matched_as_string(self):
+    def test_none_is_ignored_not_matched_as_string(self):
         df = pd.DataFrame({"a": [None, "nan"]})
         rule = RuleDefinition(field="a", check_type="has_pattern", value="^nan$")
         metric = PatternAnalyzer.analyze(df, rule)
-        assert metric.value == 0.5
-        assert metric.affected_row_ids == [0]
+        assert metric.value == 1.0
+        assert metric.affected_row_ids == []
 
 
 class TestRevalidation:

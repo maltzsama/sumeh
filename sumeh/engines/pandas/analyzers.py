@@ -9,6 +9,18 @@ import pandas as pd
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 
+def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
+    """
+    Null-ignoring rule semantics: a row fails only if it violates the rule AND
+    none of ``columns`` is missing (None / NaN / pd.NA / NaT). Missing values
+    pass; completeness is the job of ``is_complete``.
+    """
+    mask = fail_mask.fillna(False).astype(bool)
+    for column in columns:
+        mask = mask & column.notna()
+    return mask
+
+
 # ============================================================================
 # COMPLETENESS ANALYZERS
 # ============================================================================
@@ -70,6 +82,22 @@ class MultiFieldCompletenessAnalyzer:
 # ============================================================================
 
 
+def _uniqueness_fail_mask(
+    df: pd.DataFrame, fields: list, check_type: str
+) -> pd.Series:
+    """
+    Rows failing a uniqueness rule: every occurrence of a repeated key.
+
+    is_unique / are_unique ignore rows with a NULL key (SQL UNIQUE semantics);
+    is_primary_key / is_composite_key fail them.
+    """
+    duplicated = df[fields].duplicated(keep=False)
+    null_key = df[fields].isna().any(axis=1)
+    if check_type in ("is_primary_key", "is_composite_key"):
+        return null_key | duplicated
+    return ~null_key & duplicated
+
+
 class UniquenessAnalyzer:
     @staticmethod
     def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
@@ -78,7 +106,7 @@ class UniquenessAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         total = len(df)
-        duplicate_mask = df[field].duplicated(keep=False)
+        duplicate_mask = _uniqueness_fail_mask(df, [field], rule.check_type)
         duplicate_count = int(duplicate_mask.sum())
         duplicate_row_ids = df.index[duplicate_mask].tolist()
         uniqueness_rate = (total - duplicate_count) / total if total > 0 else 1.0
@@ -102,7 +130,7 @@ class MultiFieldUniquenessAnalyzer:
                 raise KeyError(f"Field '{field}' not found")
 
         total = len(df)
-        duplicate_mask = df[fields].duplicated(keep=False)
+        duplicate_mask = _uniqueness_fail_mask(df, fields, rule.check_type)
         duplicate_count = int(duplicate_mask.sum())
         duplicate_row_ids = df.index[duplicate_mask].tolist()
         uniqueness_rate = (total - duplicate_count) / total if total > 0 else 1.0
@@ -160,6 +188,7 @@ class ComparisonAnalyzer:
         else:
             raise ValueError(f"Unknown comparison: {check_type}")
 
+        fail_mask = _fail_where_present(fail_mask, df[field])
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0
@@ -191,7 +220,9 @@ class BetweenAnalyzer:
 
         min_val, max_val = bounds
         total = len(df)
-        fail_mask = ~df[field].between(min_val, max_val)
+        fail_mask = _fail_where_present(
+            ~df[field].between(min_val, max_val), df[field]
+        )
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0
@@ -221,7 +252,9 @@ class ColumnComparisonAnalyzer:
             raise KeyError("Fields not found")
 
         total = len(df)
-        fail_mask = df[field] != df[other_field]
+        fail_mask = _fail_where_present(
+            df[field] != df[other_field], df[field], df[other_field]
+        )
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0
@@ -263,6 +296,7 @@ class MembershipAnalyzer:
             fail_mask = ~df[field].isin(allowed_values)
         else:  # not_contained_in, not_in
             fail_mask = df[field].isin(allowed_values)
+        fail_mask = _fail_where_present(fail_mask, df[field])
 
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
@@ -302,7 +336,10 @@ class PatternAnalyzer:
         # Stringify only non-missing values so NaN/None never become "nan"/"None"
         series = df[field]
         text = series.where(series.isna(), series.astype(str))
-        fail_mask = ~text.str.match(pattern, na=False)
+        # Search semantics (re.search), unanchored; missing values pass
+        fail_mask = _fail_where_present(
+            ~text.str.contains(pattern, regex=True, na=False), series
+        )
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0

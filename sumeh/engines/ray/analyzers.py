@@ -13,6 +13,18 @@ import pandas as pd
 
 from sumeh.core.rules.rule_definition import RuleDefinition
 
+def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
+    """
+    Null-ignoring rule semantics: a row fails only if it violates the rule AND
+    none of ``columns`` is missing. Missing values pass; completeness is the
+    job of ``is_complete``.
+    """
+    mask = fail_mask.fillna(False).astype(bool)
+    for column in columns:
+        mask = mask & column.notna()
+    return mask
+
+
 # ============================================================================
 # COMPLETENESS
 # ============================================================================
@@ -72,6 +84,7 @@ class ComparisonAnalyzer:
             else:
                 fail_mask = pd.Series([False] * len(batch))
 
+            fail_mask = _fail_where_present(fail_mask, col)
             fail_count = fail_mask.sum()
             return pd.DataFrame({"fail_count": [fail_count]})
 
@@ -90,7 +103,7 @@ class BetweenAnalyzer:
 
         def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
             col = batch[field]
-            fail_mask = (col < min_val) | (col > max_val)
+            fail_mask = _fail_where_present((col < min_val) | (col > max_val), col)
             fail_count = fail_mask.sum()
             return pd.DataFrame({"fail_count": [fail_count]})
 
@@ -120,6 +133,7 @@ class MembershipAnalyzer:
                 fail_mask = ~col.isin(allowed)
             else:  # not_in
                 fail_mask = col.isin(allowed)
+            fail_mask = _fail_where_present(fail_mask, col)
 
             fail_count = fail_mask.sum()
             return pd.DataFrame({"fail_count": [fail_count]})
@@ -143,9 +157,10 @@ class PatternAnalyzer:
         pattern = rule.value
 
         def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
-            col = batch[field].astype(str)
-            match_mask = col.str.match(pattern, na=False)
-            fail_count = (~match_mask).sum()
+            raw = batch[field]
+            # Search semantics (re.search); missing values pass
+            match_mask = raw.astype(str).str.contains(pattern, regex=True, na=False)
+            fail_count = _fail_where_present(~match_mask, raw).sum()
             return pd.DataFrame({"fail_count": [fail_count]})
 
         result = ds.map_batches(count_failures, batch_format="pandas")

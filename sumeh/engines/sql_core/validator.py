@@ -49,6 +49,15 @@ def validate_results(
     else:
         compiled_rules = [r for r in rules if get_analyzer(r.check_type)]
 
+    # Rules with a per-rule ``filter`` get an extra trailing column holding the
+    # filtered row count (see compiler); it is the denominator for fail counts.
+    extra = iter(metrics_row[len(rule_ids) :])
+    filtered_totals = {
+        i: next(extra, None)
+        for i, rule in enumerate(compiled_rules[: len(rule_ids)])
+        if getattr(rule, "filter", None)
+    }
+
     for i, (r_id, rule) in enumerate(zip(rule_ids, compiled_rules, strict=False)):
         # Raw value from SQL (usually float pass_rate or aggregation result)
         raw_val = metrics_row[i]
@@ -64,16 +73,19 @@ def validate_results(
 
         try:
             is_row_level = rule.is_applicable_for_level("ROW")
-            val_float = _resolve_value(raw_val, is_row_level, total_rows)
+            rule_total = total_rows
+            if filtered_totals.get(i) is not None:
+                rule_total = int(filtered_totals[i])  # type: ignore[arg-type]
+            val_float = _resolve_value(raw_val, is_row_level, rule_total)
 
             if is_row_level and val_float is not None:
-                fail_count = int(round(total_rows * (1.0 - val_float)))
+                fail_count = int(round(rule_total * (1.0 - val_float)))
                 metadata = {
                     "fail_count": fail_count,
                     "null_count": fail_count,  # For completeness
                     "duplicate_count": fail_count,  # For uniqueness
                     "incomplete_count": fail_count,  # For multi-field completeness
-                    "total_count": total_rows,
+                    "total_count": rule_total,
                 }
             else:
                 # Table level (aggregations)

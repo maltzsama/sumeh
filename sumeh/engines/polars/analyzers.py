@@ -11,6 +11,28 @@ import polars as pl
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 
+def _missing(df: pl.DataFrame, field: str) -> pl.Expr:
+    """Missing-value predicate: null, plus NaN for float columns."""
+    col = pl.col(field)
+    if df.schema[field].is_float():
+        return col.is_null() | col.is_nan()
+    return col.is_null()
+
+
+def _fail_where_present(
+    df: pl.DataFrame, fail_condition: pl.Expr, *fields: str
+) -> pl.Expr:
+    """
+    Null-ignoring rule semantics: a row fails only if it violates the rule AND
+    none of ``fields`` is missing. Missing values pass; completeness is the
+    job of ``is_complete``.
+    """
+    cond = fail_condition.fill_null(False)
+    for field in fields:
+        cond = cond & ~_missing(df, field)
+    return cond
+
+
 # ============================================================================
 # COMPLETENESS ANALYZERS
 # ============================================================================
@@ -24,10 +46,10 @@ class CompletenessAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         total = len(df)
-        null_count = df.select(pl.col(field).is_null().sum()).item()
+        null_count = df.select(_missing(df, field).sum()).item()
         null_row_ids = (
             df.with_row_index()
-            .filter(pl.col(field).is_null())
+            .filter(_missing(df, field))
             .select("index")
             .to_series()
             .to_list()
@@ -57,7 +79,7 @@ class MultiFieldCompletenessAnalyzer:
         total = len(df)
 
         # Row has incomplete data if ANY field is null
-        any_null = pl.any_horizontal([pl.col(f).is_null() for f in fields])
+        any_null = pl.any_horizontal([_missing(df, f) for f in fields])
         incomplete_count = df.select(any_null.sum()).item()
         incomplete_row_ids = (
             df.with_row_index().filter(any_null).select("index").to_series().to_list()
@@ -84,6 +106,24 @@ class MultiFieldCompletenessAnalyzer:
 # ============================================================================
 
 
+def _uniqueness_fail_mask(
+    df: pl.DataFrame, fields: list, check_type: str
+) -> pl.Series:
+    """
+    Rows failing a uniqueness rule: every occurrence of a repeated key.
+
+    is_unique / are_unique ignore rows with a NULL key (SQL UNIQUE semantics);
+    is_primary_key / is_composite_key fail them.
+    """
+    duplicated = pl.struct(fields).is_duplicated()
+    null_key = pl.any_horizontal([_missing(df, f) for f in fields])
+    if check_type in ("is_primary_key", "is_composite_key"):
+        expr = null_key | duplicated
+    else:
+        expr = ~null_key & duplicated
+    return df.select(expr).to_series()
+
+
 class UniquenessAnalyzer:
     @staticmethod
     def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
@@ -94,7 +134,7 @@ class UniquenessAnalyzer:
         total = len(df)
 
         # Find duplicates
-        duplicate_mask = df.select(pl.col(field).is_duplicated()).to_series()
+        duplicate_mask = _uniqueness_fail_mask(df, [field], rule.check_type)
         duplicate_count = duplicate_mask.sum()
         duplicate_row_ids = (
             df.with_row_index()
@@ -128,7 +168,7 @@ class MultiFieldUniquenessAnalyzer:
         total = len(df)
 
         # Check duplicates on combination
-        duplicate_mask = df.select(pl.struct(fields).is_duplicated()).to_series()
+        duplicate_mask = _uniqueness_fail_mask(df, fields, rule.check_type)
         duplicate_count = duplicate_mask.sum()
         duplicate_row_ids = (
             df.with_row_index()
@@ -193,6 +233,7 @@ class ComparisonAnalyzer:
         else:
             raise ValueError(f"Unknown comparison: {check_type}")
 
+        fail_condition = _fail_where_present(df, fail_condition, field)
         fail_count = df.select(fail_condition.sum()).item()
         fail_row_ids = (
             df.with_row_index()
@@ -231,7 +272,9 @@ class BetweenAnalyzer:
         min_val, max_val = bounds
         total = len(df)
 
-        fail_condition = (pl.col(field) < min_val) | (pl.col(field) > max_val)
+        fail_condition = _fail_where_present(
+            df, (pl.col(field) < min_val) | (pl.col(field) > max_val), field
+        )
         fail_count = df.select(fail_condition.sum()).item()
         fail_row_ids = (
             df.with_row_index()
@@ -267,7 +310,9 @@ class ColumnComparisonAnalyzer:
             raise KeyError("Fields not found")
 
         total = len(df)
-        fail_condition = pl.col(field) != pl.col(other_field)
+        fail_condition = _fail_where_present(
+            df, pl.col(field) != pl.col(other_field), field, other_field
+        )
         fail_count = df.select(fail_condition.sum()).item()
         fail_row_ids = (
             df.with_row_index()
@@ -315,6 +360,7 @@ class MembershipAnalyzer:
             fail_condition = ~pl.col(field).is_in(allowed_values)
         else:  # not_contained_in, not_in
             fail_condition = pl.col(field).is_in(allowed_values)
+        fail_condition = _fail_where_present(df, fail_condition, field)
 
         fail_count = df.select(fail_condition.sum()).item()
         fail_row_ids = (
@@ -359,7 +405,9 @@ class PatternAnalyzer:
         total = len(df)
 
         # Polars regex matching
-        fail_condition = ~pl.col(field).str.contains(pattern)
+        # Search semantics; non-strings match their text form, missing pass
+        text = pl.col(field).cast(pl.Utf8)
+        fail_condition = _fail_where_present(df, ~text.str.contains(pattern), field)
         fail_count = df.select(fail_condition.sum()).item()
         fail_row_ids = (
             df.with_row_index()
@@ -393,7 +441,7 @@ class LegitAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         total = len(df)
-        fail_condition = pl.col(field).is_null() | (
+        fail_condition = _missing(df, field) | (
             pl.col(field).cast(pl.Utf8).str.strip_chars() == ""
         )
         fail_count = df.select(fail_condition.sum()).item()

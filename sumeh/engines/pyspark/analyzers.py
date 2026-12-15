@@ -25,6 +25,28 @@ def _fields_of(rule: RuleDefinition) -> list:
     return list(rule.field) if isinstance(rule.field, list) else [rule.field]
 
 
+def _missing(df: DataFrame, field: str) -> Column:
+    """Missing-value predicate: NULL, plus NaN for float/double columns."""
+    col = F.col(field)
+    if df.schema[field].simpleString() in ("double", "float"):
+        return col.isNull() | F.isnan(col)
+    return col.isNull()
+
+
+def _fail_where_present(
+    df: DataFrame, fail_condition: Column, *fields: str
+) -> Column:
+    """
+    Null-ignoring rule semantics: a row fails only if it violates the rule AND
+    none of ``fields`` is missing. Missing values pass; completeness is the
+    job of ``is_complete``.
+    """
+    cond = F.coalesce(fail_condition, F.lit(False))
+    for field in fields:
+        cond = cond & ~_missing(df, field)
+    return cond
+
+
 class RowAnalyzer:
     """
     Base for row-level analyzers.
@@ -92,7 +114,7 @@ class CompletenessAnalyzer(RowAnalyzer):
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
         field = str(rule.field)
         _require_columns(df, field)
-        return F.col(field).isNull()
+        return _missing(df, field)
 
 
 class MultiFieldCompletenessAnalyzer(RowAnalyzer):
@@ -104,7 +126,7 @@ class MultiFieldCompletenessAnalyzer(RowAnalyzer):
         fields = _fields_of(rule)
         _require_columns(df, *fields)
         # Row is incomplete if ANY field is null
-        return reduce(lambda a, b: a | b, [F.col(f).isNull() for f in fields])
+        return reduce(lambda a, b: a | b, [_missing(df, f) for f in fields])
 
     @classmethod
     def metric_field(cls, rule):
@@ -124,8 +146,14 @@ class UniquenessAnalyzer(RowAnalyzer):
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
         fields = _fields_of(rule)
         _require_columns(df, *fields)
-        # Not row-local: a row fails when its key is shared with another row
-        return F.count(F.lit(1)).over(Window.partitionBy(*fields)) > 1
+        # Not row-local: a row fails when its key is shared with another row.
+        # is_unique / are_unique ignore NULL keys (SQL UNIQUE semantics);
+        # is_primary_key / is_composite_key fail them.
+        null_key = reduce(lambda a, b: a | b, [_missing(df, f) for f in fields])
+        duplicated = F.count(F.lit(1)).over(Window.partitionBy(*fields)) > 1
+        if rule.check_type in ("is_primary_key", "is_composite_key"):
+            return null_key | duplicated
+        return ~null_key & duplicated
 
 
 class MultiFieldUniquenessAnalyzer(UniquenessAnalyzer):
@@ -151,6 +179,11 @@ class ComparisonAnalyzer(RowAnalyzer):
         threshold = rule.value
         _require_columns(df, field)
 
+        col_fail = ComparisonAnalyzer._raw_fail(field, check_type, threshold)
+        return _fail_where_present(df, col_fail, field)
+
+    @staticmethod
+    def _raw_fail(field, check_type, threshold) -> Column:
         if check_type == "is_equal":
             return F.col(field) != threshold
         if check_type == "is_greater_than":
@@ -187,7 +220,9 @@ class BetweenAnalyzer(RowAnalyzer):
         if not isinstance(bounds, list) or len(bounds) != 2:
             raise ValueError("is_between requires value=[min, max]")
         min_val, max_val = bounds
-        return (F.col(field) < min_val) | (F.col(field) > max_val)
+        return _fail_where_present(
+            df, (F.col(field) < min_val) | (F.col(field) > max_val), field
+        )
 
     @classmethod
     def extra_metadata(cls, rule):
@@ -206,7 +241,9 @@ class ColumnComparisonAnalyzer(RowAnalyzer):
         other_field = rule.value
         if field not in df.columns or other_field not in df.columns:
             raise KeyError("Fields not found")
-        return F.col(field) != F.col(other_field)
+        return _fail_where_present(
+            df, F.col(field) != F.col(other_field), field, other_field
+        )
 
     @classmethod
     def extra_metadata(cls, rule):
@@ -226,8 +263,10 @@ class MembershipAnalyzer(RowAnalyzer):
             raise ValueError("Membership requires list of values")
 
         if rule.check_type in ["is_contained_in", "is_in"]:
-            return ~F.col(field).isin(allowed_values)
-        return F.col(field).isin(allowed_values)  # not_contained_in, not_in
+            fail = ~F.col(field).isin(allowed_values)
+        else:  # not_contained_in, not_in
+            fail = F.col(field).isin(allowed_values)
+        return _fail_where_present(df, fail, field)
 
     @classmethod
     def extra_metadata(cls, rule):
@@ -245,7 +284,9 @@ class PatternAnalyzer(RowAnalyzer):
         _require_columns(df, field)
         if not pattern:
             raise ValueError("Pattern required")
-        return ~F.col(field).rlike(pattern)
+        # rlike is a search (unanchored); non-strings match their text form
+        text = F.col(field).cast("string")
+        return _fail_where_present(df, ~text.rlike(pattern), field)
 
     @classmethod
     def extra_metadata(cls, rule):
@@ -259,7 +300,7 @@ class LegitAnalyzer(RowAnalyzer):
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
         field = str(rule.field)
         _require_columns(df, field)
-        return F.col(field).isNull() | (F.trim(F.col(field)) == "")
+        return _missing(df, field) | ~F.col(field).cast("string").rlike(r"\S")
 
 
 # DATE ANALYZERS
