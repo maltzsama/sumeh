@@ -299,7 +299,10 @@ class PatternAnalyzer:
             raise ValueError("Pattern required")
 
         total = len(df)
-        fail_mask = ~df[field].astype(str).str.match(pattern, na=False)
+        # Stringify only non-missing values so NaN/None never become "nan"/"None"
+        series = df[field]
+        text = series.where(series.isna(), series.astype(str))
+        fail_mask = ~text.str.match(pattern, na=False)
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0

@@ -618,3 +618,22 @@ class TestPandasValidate:
         report = validate(df, rules)
         assert len(report.results) == 2
         assert all(r.status == ValidationStatus.PASS for r in report.results)
+
+
+class TestPatternMissingValues:
+    def test_nan_is_not_matched_as_string(self):
+        import numpy as np
+
+        df = pd.DataFrame({"a": [np.nan, "abc"]})
+        rule = RuleDefinition(field="a", check_type="has_pattern", value="^[a-z]+$")
+        metric = PatternAnalyzer.analyze(df, rule)
+        assert metric.value == 0.5
+        assert metric.affected_row_ids == [0]
+
+    def test_none_is_not_matched_as_string(self):
+        df = pd.DataFrame({"a": [None, "nan"]})
+        rule = RuleDefinition(field="a", check_type="has_pattern", value="^nan$")
+        metric = PatternAnalyzer.analyze(df, rule)
+        assert metric.value == 0.5
+        assert metric.affected_row_ids == [0]
+
