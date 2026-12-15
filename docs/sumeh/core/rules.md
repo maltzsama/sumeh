@@ -48,6 +48,44 @@ restricts both `pass_rate` and the fail count to the filtered rows. Uniqueness
 is evaluated over the table (or the global filter), and then restricted by the
 rule filter.
 
+**G. Dates.** Applies to `is_today`, `is_yesterday`, `is_t_minus_1`,
+`is_t_minus_2`, `is_t_minus_3`, `is_past_date`, `is_future_date`,
+`is_date_after`, `is_date_before`, `is_date_between`, `is_on_weekday`,
+`is_on_weekend` and `is_on_monday` ... `is_on_sunday`.
+
+- *Accepted values.* A `date`, a `datetime` (naive or tz-aware) or an ISO string:
+  `YYYY-MM-DD`, optionally followed by `T` or a space and a time, optionally
+  followed by an offset. `NULL`/`NaT` is ignored (the row passes), as for the
+  other value rules. A non-null value that cannot be parsed as a date **fails**;
+  it is never turned into `NULL` and passed.
+- *Calendar date.* Comparisons use the calendar date of the value. For tz-aware
+  values this is the date in the value's own timezone (the wall-clock date),
+  with no conversion to UTC or to local time: `2024-06-15 23:30:00+00:00` is
+  the 15th.
+- *Today.* "Today" comes from one place, `sumeh.core.clock.today()` (default
+  `datetime.date.today()`), used by every engine. Freeze it with
+  `with sumeh.core.clock.frozen_today("2024-06-15"): ...` (or `set_today`). The
+  SQL engines and pyspark inject it as a `DATE` literal instead of
+  `CURRENT_DATE` / `current_date()`.
+- *Rules.* `is_today`: date == today; `is_yesterday` and `is_t_minus_1`: date ==
+  today - 1 (`is_t_minus_2`, `is_t_minus_3` accordingly); `is_past_date`: date <
+  today; `is_future_date`: date > today; `is_date_after` (value): date > value;
+  `is_date_before` (value): date < value; `is_date_between` (`[a, b]`):
+  `a <= date <= b`, inclusive; `is_on_weekday`: Monday to Friday;
+  `is_on_weekend`: Saturday or Sunday; `is_on_<day>`: that calendar weekday.
+- *Rule values* are parsed the same way (ISO). An invalid rule value produces an
+  `ERROR` result with a message naming the bad value.
+
+Caveats. On SQL engines the column is read through its text form (its first ten
+characters), so timestamps use the date the engine prints: DuckDB connections
+created by sumeh are pinned to UTC, a connection you pass in keeps its own
+`TimeZone`; BigQuery prints `TIMESTAMP` in UTC. Spark stores a `TIMESTAMP` as an
+instant and has no per-value zone, so its calendar date is taken in the session
+time zone (`spark.sql.session.timeZone`); set it to the zone you mean (UTC in
+the conformance tests). Strings keep the date as written on every engine.
+Redshift and Doris have no `TRY_CAST`, so an impossible date such as
+`2024-02-30` raises there instead of failing the row.
+
 Notes: Ray Data does not implement the uniqueness rules.
 
 ::: sumeh.core.rules.rule_definition
