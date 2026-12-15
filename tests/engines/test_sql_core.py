@@ -65,51 +65,51 @@ def sql_dk(expr) -> str:
 
 class TestWeekdayAnalyzer:
     """
-    DOW convention: Sunday=1, Monday=2 … Saturday=7 (BigQuery/Spark/Trino).
+    Weekdays are computed from the day count since Monday 0001-01-01, a form
+    that means the same on every dialect (unlike DAYOFWEEK, which is 0- or
+    1-based and Sunday-first depending on the engine).
     """
 
-    @pytest.mark.parametrize(
-        "check_type,expected_dow",
-        [
-            ("is_on_sunday", 1),
-            ("is_on_monday", 2),
-            ("is_on_tuesday", 3),
-            ("is_on_wednesday", 4),
-            ("is_on_thursday", 5),
-            ("is_on_friday", 6),
-            ("is_on_saturday", 7),
-        ],
-    )
-    def test_returns_expression(self, check_type, expected_dow):
+    DAYS = [
+        "is_on_monday",
+        "is_on_tuesday",
+        "is_on_wednesday",
+        "is_on_thursday",
+        "is_on_friday",
+        "is_on_saturday",
+        "is_on_sunday",
+    ]
+
+    @pytest.mark.parametrize("check_type", DAYS)
+    def test_returns_expression(self, check_type):
         rule = RuleDefinition(field="dt", check_type=check_type)
         assert is_expression(WeekdayAnalyzer.analyze(rule))
 
-    @pytest.mark.parametrize(
-        "check_type,expected_dow",
-        [
-            ("is_on_sunday", 1),
-            ("is_on_monday", 2),
-            ("is_on_tuesday", 3),
-            ("is_on_wednesday", 4),
-            ("is_on_thursday", 5),
-            ("is_on_friday", 6),
-            ("is_on_saturday", 7),
-        ],
-    )
-    def test_sql_contains_correct_dow_number(self, check_type, expected_dow):
+    @pytest.mark.parametrize("number,check_type", list(enumerate(DAYS)))
+    def test_sql_compares_with_monday_zero_weekday(self, number, check_type):
         rule = RuleDefinition(field="dt", check_type=check_type)
-        sql = sql_bq(WeekdayAnalyzer.analyze(rule))
-        assert str(expected_dow) in sql
-
-    def test_bigquery_uses_day_of_week_function(self):
-        rule = RuleDefinition(field="dt", check_type="is_on_monday")
-        sql = sql_bq(WeekdayAnalyzer.analyze(rule))
-        assert "DAY_OF_WEEK" in sql.upper()
-
-    def test_duckdb_uses_dayofweek_function(self):
-        rule = RuleDefinition(field="dt", check_type="is_on_monday")
         sql = sql_dk(WeekdayAnalyzer.analyze(rule))
-        assert "DAYOFWEEK" in sql.upper()
+        assert f"% 7) = {number}" in sql.replace("% 7 )", "% 7)") or f"% 7 = {number}" in sql
+
+    @pytest.mark.parametrize("number,check_type", list(enumerate(DAYS)))
+    def test_duckdb_weekday_matches_python(self, number, check_type):
+        import datetime
+
+        duckdb = pytest.importorskip("duckdb")
+        rule = RuleDefinition(field="dt", check_type=check_type)
+        sql = sql_dk(WeekdayAnalyzer.row_condition(rule))
+        start = datetime.date(2024, 6, 10)  # a Monday
+        for offset in range(14):
+            day = start + datetime.timedelta(days=offset)
+            got = duckdb.execute(
+                f"SELECT {sql} FROM (SELECT DATE '{day}' AS dt)"
+            ).fetchone()[0]
+            assert got == (day.weekday() == number), (day, check_type)
+
+    def test_bigquery_uses_date_diff(self):
+        rule = RuleDefinition(field="dt", check_type="is_on_monday")
+        sql = sql_bq(WeekdayAnalyzer.analyze(rule))
+        assert "DATE_DIFF" in sql.upper()
 
     def test_sql_contains_field_name(self):
         rule = RuleDefinition(field="created_at", check_type="is_on_friday")
@@ -238,20 +238,17 @@ class TestDateAnalyzerTMinus:
     @pytest.mark.parametrize(
         "check_type,days", [("is_t_minus_2", 2), ("is_t_minus_3", 3)]
     )
-    def test_sql_contains_day_offset(self, check_type, days):
+    def test_today_is_a_date_literal_not_current_date(self, check_type, days):
+        import datetime
+
+        from sumeh.core.clock import frozen_today
+
         rule = RuleDefinition(field="dt", check_type=check_type)
-        sql = sql_bq(DateAnalyzer.analyze(rule))
-        assert str(days) in sql
-
-    def test_t_minus_2_bigquery_uses_date_sub(self):
-        rule = RuleDefinition(field="dt", check_type="is_t_minus_2")
-        sql = sql_bq(DateAnalyzer.analyze(rule))
-        assert "DATE_SUB" in sql.upper()
-
-    def test_t_minus_3_bigquery_uses_date_sub(self):
-        rule = RuleDefinition(field="dt", check_type="is_t_minus_3")
-        sql = sql_bq(DateAnalyzer.analyze(rule))
-        assert "DATE_SUB" in sql.upper()
+        with frozen_today("2024-06-15"):
+            sql = sql_bq(DateAnalyzer.analyze(rule))
+        target = datetime.date(2024, 6, 15) - datetime.timedelta(days=days)
+        assert f"CAST('{target}' AS DATE)" in sql
+        assert "CURRENT_DATE" not in sql.upper()
 
     def test_unknown_check_type_raises(self):
         class _F:
@@ -458,7 +455,7 @@ class TestCrossDialect:
         sql, rule_ids = compile_rules_to_sql(rules, "my_table", dialect="bigquery")
         assert "my_table" in sql
         assert len(rule_ids) == 3
-        assert "DAY_OF_WEEK" in sql.upper()
+        assert "DATE_DIFF" in sql.upper()
         assert "SAFE_CAST" in sql.upper()
 
 

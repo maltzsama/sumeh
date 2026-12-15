@@ -19,7 +19,7 @@ from sumeh.engines.sql_core.runner import run_with_isolation
 
 def _bad_and_good_rules():
     return [
-        RuleDefinition(field="d", check_type="is_past_date"),
+        RuleDefinition(field="missing_col", check_type="is_complete"),
         RuleDefinition(field="x", check_type="is_positive"),
     ]
 
@@ -30,10 +30,10 @@ def test_duckdb_bad_rule_does_not_sink_the_batch():
 
     assert report.error_message is None
     by_type = {r.check_type: r for r in report.results}
-    assert by_type["is_past_date"].status == ValidationStatus.ERROR
-    assert "Binder Error" in by_type["is_past_date"].message
+    assert by_type["is_complete"].status == ValidationStatus.ERROR
+    assert "Binder Error" in by_type["is_complete"].message
     assert by_type["is_positive"].status == ValidationStatus.FAIL
-    assert [r.check_type for r in report.results] == ["is_past_date", "is_positive"]
+    assert [r.check_type for r in report.results] == ["is_complete", "is_positive"]
     assert not report.ok
     assert report.pass_rate == 0.0
 

@@ -5,12 +5,21 @@ Pure JVM operations for maximum performance.
 All 48+ validation rules implemented.
 """
 
+import datetime
 from functools import reduce
 from typing import List, Union
 
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
+from pyspark.sql.types import DateType, TimestampNTZType, TimestampType
 
+from sumeh.core import clock
+from sumeh.core.logic.dates import (
+    DAYS_BEFORE_TODAY,
+    ISO_DATE_REGEX,
+    WEEKDAY_NUMBERS,
+    parse_rule_dates,
+)
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 
@@ -304,46 +313,69 @@ class LegitAnalyzer(RowAnalyzer):
 
 
 # DATE ANALYZERS
+def _calendar_day(df: DataFrame, field: str):
+    """
+    Return ``(day, invalid)`` columns: the calendar date of ``field`` and the
+    mask of non-null values that are not dates.
+
+    DATE columns are used as is. TIMESTAMP columns are reduced to the date in
+    the Spark session time zone (Spark stores an instant, not a zone). Other
+    columns are read as text: ISO strings are parsed, anything else is invalid.
+    """
+    dtype = df.schema[field].dataType
+    col = F.col(field)
+    if isinstance(dtype, DateType):
+        return col, F.lit(False)
+    if isinstance(dtype, (TimestampType, TimestampNTZType)):
+        return F.to_date(col), F.lit(False)
+    escaped = field.replace("`", "``")
+    text = F.trim(col.cast("string"))
+    # try_cast never raises, even with ANSI mode on (the Spark 4 default).
+    parsed = F.expr(
+        f"try_cast(substring(trim(cast(`{escaped}` as string)), 1, 10) as date)"
+    )
+    day = F.when(text.rlike(ISO_DATE_REGEX), parsed)
+    return day, col.isNotNull() & day.isNull()
+
+
+def _date_fail(df: DataFrame, rule: RuleDefinition) -> Column:
+    field = str(rule.field)
+    check = rule.check_type
+    _require_columns(df, field)
+    bound = parse_rule_dates(check, rule.value)  # ValueError on a bad rule value
+    day, invalid = _calendar_day(df, field)
+    now = clock.today()  # injected as a DATE literal, never current_date()
+    weekday = (F.dayofweek(day) + 5) % 7  # Monday=0 (Spark: Sunday=1)
+
+    if check in DAYS_BEFORE_TODAY:
+        ok = day == F.lit(now - datetime.timedelta(days=DAYS_BEFORE_TODAY[check]))
+    elif check == "is_past_date":
+        ok = day < F.lit(now)
+    elif check == "is_future_date":
+        ok = day > F.lit(now)
+    elif check == "is_date_after":
+        ok = day > F.lit(bound)
+    elif check == "is_date_before":
+        ok = day < F.lit(bound)
+    elif check == "is_date_between":
+        ok = (day >= F.lit(bound[0])) & (day <= F.lit(bound[1]))
+    elif check == "is_on_weekday":
+        ok = weekday < 5
+    elif check == "is_on_weekend":
+        ok = weekday >= 5
+    elif check in WEEKDAY_NUMBERS:
+        ok = weekday == WEEKDAY_NUMBERS[check]
+    else:
+        raise ValueError(f"Unknown date check: {check}")
+    return invalid | F.coalesce(day.isNotNull() & ~ok, F.lit(False))
+
+
 class DateAnalyzer(RowAnalyzer):
     metric_type = "date"
 
     @classmethod
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
-        field = str(rule.field)
-        check_type = rule.check_type
-        _require_columns(df, field)
-
-        date_col = F.to_date(F.col(field))
-        today = F.current_date()
-
-        if check_type == "is_today":
-            return date_col != today
-        if check_type in ["is_t_minus_1", "is_yesterday"]:
-            return date_col != F.date_sub(today, 1)
-        if check_type == "is_t_minus_2":
-            return date_col != F.date_sub(today, 2)
-        if check_type == "is_t_minus_3":
-            return date_col != F.date_sub(today, 3)
-        if check_type == "is_past_date":
-            return date_col >= today
-        if check_type == "is_future_date":
-            return date_col <= today
-        if check_type == "is_on_weekday":
-            return F.dayofweek(date_col).isin([1, 7])  # Sunday=1, Saturday=7
-        if check_type == "is_on_weekend":
-            return ~F.dayofweek(date_col).isin([1, 7])
-        weekdays = {
-            "is_on_monday": 2,
-            "is_on_tuesday": 3,
-            "is_on_wednesday": 4,
-            "is_on_thursday": 5,
-            "is_on_friday": 6,
-            "is_on_saturday": 7,
-            "is_on_sunday": 1,
-        }
-        if check_type in weekdays:
-            return F.dayofweek(date_col) != weekdays[check_type]
-        raise ValueError(f"Unknown date check: {check_type}")
+        return _date_fail(df, rule)
 
 
 class DateBetweenAnalyzer(RowAnalyzer):
@@ -351,23 +383,15 @@ class DateBetweenAnalyzer(RowAnalyzer):
 
     @classmethod
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
-        field = str(rule.field)
-        bounds = rule.value
-        _require_columns(df, field)
-        if not isinstance(bounds, list) or len(bounds) != 2:
-            raise ValueError("is_date_between requires [start, end]")
-
-        date_col = F.to_date(F.col(field))
-        start = F.to_date(F.lit(bounds[0]))
-        end = F.to_date(F.lit(bounds[1]))
-        return (date_col < start) | (date_col > end)
+        return _date_fail(df, rule)
 
     @classmethod
     def extra_metadata(cls, rule):
-        bounds = rule.value
-        if isinstance(bounds, list) and len(bounds) == 2:
-            return {"start": bounds[0], "end": bounds[1]}
-        return {}
+        try:
+            start, end = parse_rule_dates("is_date_between", rule.value)
+        except ValueError:
+            return {}
+        return {"start": str(start), "end": str(end)}
 
 
 class DateComparisonAnalyzer(RowAnalyzer):
@@ -375,17 +399,11 @@ class DateComparisonAnalyzer(RowAnalyzer):
 
     @classmethod
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
-        field = str(rule.field)
-        _require_columns(df, field)
-        date_col = F.to_date(F.col(field))
-        target_date = F.to_date(F.lit(rule.value))
-        if rule.check_type == "is_date_after":
-            return date_col <= target_date
-        return date_col >= target_date  # is_date_before
+        return _date_fail(df, rule)
 
     @classmethod
     def extra_metadata(cls, rule):
-        return {"target": rule.value}
+        return {"target": str(rule.value)}
 
 
 # TABLE-LEVEL AGGREGATION ANALYZERS
