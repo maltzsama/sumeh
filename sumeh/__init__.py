@@ -1,17 +1,18 @@
 """
 Sumeh - Unified Data Quality Framework
 
-v2.0 - Complete Rewrite:
+What it offers:
   - Namespace-first API
   - Analyzer/Constraint architecture
   - ValidationReport with .df property
-  - Bifurcation Pattern (single-pass validation)
-  - 16 engines: Batch + Streaming + SQL
+  - Bifurcation Pattern (good/bad row split)
+  - 13 engines: Batch + Streaming + SQL, plus the generic sql_core compiler
 
 Quick Start:
     from sumeh import pandas
+    from sumeh.core.rules.rule_definition import RuleDefinition
 
-    rules = [...]
+    rules = [RuleDefinition(field="email", check_type="is_complete")]
     report = pandas.validate(df, rules)
 
     # View report
@@ -42,12 +43,11 @@ Engines:
         - athena: AWS serverless query
         - trino: Distributed SQL
         - doris: Apache Doris
-        - sql_core: Generic SQL generation
+        - sql_core: Generic SQL generation (the shared compiler, not an engine)
 
 Coverage:
-    - 50 validation rules
-    - 16 engines
-    - Single-pass execution
+    - 54 validation rules
+    - 13 engines
     - GPU acceleration (Ray Data)
     - Cross-dialect SQL generation
 """

@@ -1,6 +1,6 @@
 # DDL Generator & Transpiler
 
-Sumeh provides cross-dialect DDL generation for creating `rules` and `schema_registry` tables across 17+ database systems, as well as a standalone SQL transpiler, all powered by SQLGlot.
+Sumeh provides cross-dialect DDL generation for creating `rules` and `schema_registry` tables across 17 database systems, as well as a standalone SQL transpiler, all powered by SQLGlot.
 
 ## Overview
 
@@ -13,25 +13,17 @@ The `SQLGenerator` class automatically generates `CREATE TABLE` statements optim
 
 ## Supported Dialects
 
-| Dialect | Status | Auto-increment | Schema Support | Advanced Features |
-|---------|--------|----------------|----------------|-----------------|
-| **PostgreSQL** | ✅ Full | SERIAL | ✅ | Indexes, constraints |
-| **MySQL** | ✅ Full | AUTO_INCREMENT | ✅ | Engine selection, charset |
-| **BigQuery** | ✅ Full | ❌ | ✅ | Partitioning, clustering |
-| **Snowflake** | ✅ Full | AUTOINCREMENT | ✅ | Clustering keys |
-| **Databricks** | ✅ Full | ❌ | ✅ | Delta Lake, Z-ordering |
-| **Redshift** | ✅ Full | IDENTITY | ✅ | DISTKEY, SORTKEY |
-| **DuckDB** | ✅ Full | INTEGER | ✅ | Fast analytics |
-| **SQLite** | ✅ Full | AUTOINCREMENT | ❌ | Embedded use |
-| **Athena** | ✅ Full | ❌ | ✅ | External tables, S3 |
-| **Oracle** | ✅ Full | SEQUENCE | ✅ | Enterprise features |
-| **Teradata** | ✅ Full | IDENTITY | ✅ | MPP architecture |
-| **Trino/Presto** | ✅ Full | ❌ | ✅ | Federated queries |
-| **ClickHouse** | ✅ Full | ❌ | ✅ | Columnar OLAP |
-| **Hive** | ✅ Full | ❌ | ✅ | Hadoop ecosystem |
-| **Spark SQL** | ✅ Full | ❌ | ✅ | Distributed processing |
-| **TSQL** | ✅ Full | IDENTITY | ✅ | SQL Server/Azure SQL |
-| **Apache Drill** | ✅ Basic | ❌ | ✅ | Schema-free queries |
+`SQLGenerator.list_dialects()` returns the 17 supported dialects: athena, bigquery, clickhouse, databricks, duckdb, hive, mysql, oracle, postgres, presto, redshift, snowflake, spark, sqlite, teradata, trino and tsql (the aliases `postgresql`, `mssql` and `sqlserver` are accepted).
+
+Types, auto-increment and defaults are translated for every dialect. These dialects also accept extra keyword arguments:
+
+| Dialect | Options |
+|---------|---------|
+| **BigQuery** | `partition_by`, `cluster_by` |
+| **Snowflake** | `cluster_by` |
+| **Redshift** | `distkey`, `sortkey` |
+| **Athena** | `location`, `format` |
+| **MySQL** | `engine` |
 
 ## Table Schemas
 
@@ -120,17 +112,15 @@ ddl = SQLGenerator.generate(
 
 ```
 
-#### Databricks Delta Lake
+#### Athena external storage
 
 ```python
-# Unity Catalog with Delta optimizations
 ddl = SQLGenerator.generate(
     table="schema_registry",
-    dialect="databricks",
-    schema="main.dq",
-    partition_by="environment",
-    cluster_by=["table_name", "field"],
-    location="s3://data-lake/schema-registry/"
+    dialect="athena",
+    schema="dq",
+    location="s3://data-lake/schema-registry/",
+    format="PARQUET",
 )
 
 ```
@@ -139,7 +129,7 @@ ddl = SQLGenerator.generate(
 
 ## SQL Transpiler
 
-Sumeh v2.0 exposes its internal AST-based SQL transpiler as a standalone utility. You can use it to translate any SQL query between dialects safely.
+Sumeh exposes its internal AST-based SQL transpiler as a standalone utility. You can use it to translate any SQL query between dialects safely.
 
 ```python
 from sumeh.generators import transpile
@@ -154,41 +144,19 @@ print(bq_sql)
 
 ---
 
-## Dialect-Specific Features Supported
-
-### Cloud Data Warehouses
-
-* **BigQuery**: Partitioning, clustering, nested/repeated fields
-* **Snowflake**: Clustering keys, time travel, zero-copy cloning
-* **Redshift**: Distribution keys, sort keys, columnar compression
-* **Databricks**: Delta Lake, Z-ordering, Unity Catalog integration
-
-### Traditional Databases
-
-* **PostgreSQL**: Advanced indexing, constraints, extensions
-* **MySQL**: Storage engines (InnoDB, MyISAM), charset selection
-
-### Analytics Engines
-
-* **DuckDB**: Columnar storage, vectorized execution
-* **Athena**: External tables, Parquet/ORC optimization
-* **Presto/Trino**: Federated queries, connector-specific optimizations
-
----
-
 ## CLI Integration
 
 Generate DDL directly from the command line:
 
 ```bash
 # Generate PostgreSQL DDL
-sumeh ddl generate --table rules --dialect postgres
+sumeh ddl rules --dialect postgres
 
 # Generate schema registry for BigQuery
-sumeh ddl generate --table schema_registry --dialect bigquery
+sumeh ddl schema_registry --dialect bigquery
 
-# Save to file
-sumeh ddl generate --table rules --dialect mysql > schema.sql
+# Both tables, written to a file
+sumeh ddl all --dialect mysql --output schema.sql
 
 ```
 
