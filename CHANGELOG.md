@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v3.2.0 (2026-12-15)
+
+### Bug Fixes
+
+- **core**: Address static analysis findings in tolerance handling
+  ([#7](https://github.com/maltzsama/sumeh/pull/7),
+  [`386ed39`](https://github.com/maltzsama/sumeh/commit/386ed3989f1de84d14acac643d37c8a42652532b))
+
+- **core**: Judge aggregation rules with explicit tolerance
+  ([#7](https://github.com/maltzsama/sumeh/pull/7),
+  [`a849d1d`](https://github.com/maltzsama/sumeh/commit/a849d1dd066370ceb79d930725d4658edb5f6cc3))
+
+### Features
+
+- **core**: Add tolerance field for table-level rules
+  ([#7](https://github.com/maltzsama/sumeh/pull/7),
+  [`2f42aad`](https://github.com/maltzsama/sumeh/commit/2f42aad5daa4f0a974a89502c69ace556620db1a))
+
+
 ## v3.1.0 (2026-12-15)
 
 ### Bug Fixes
