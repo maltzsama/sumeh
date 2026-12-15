@@ -2,6 +2,58 @@
 
 <!-- version list -->
 
+## v3.4.0 (2026-12-15)
+
+### Bug Fixes
+
+- **dask**: Share pandas date semantics and support is_t_minus_2/3
+  ([`a7b4410`](https://github.com/maltzsama/sumeh/commit/a7b44105de01fa8ce1f9dc9b53fa83d0572ae4d1))
+
+- **pandas**: Compare date rules by calendar date for tz-aware and string columns
+  ([`1cbf49f`](https://github.com/maltzsama/sumeh/commit/1cbf49fb8a8697711fd0daad8bbad85a72c38579))
+
+- **pandas**: Test NaN with math.isnan
+  ([`5b034f7`](https://github.com/maltzsama/sumeh/commit/5b034f7075a86bae2af2e89be8862388c78ef4bd))
+
+- **polars**: Parse string dates, use ISO weekdays and the shared clock
+  ([`d38d41d`](https://github.com/maltzsama/sumeh/commit/d38d41da1f0574136db9c52cca08c700c8a14e91))
+
+- **pyspark**: Parse string dates, inject today as a literal and honor the shared clock
+  ([`5e49aef`](https://github.com/maltzsama/sumeh/commit/5e49aef78bc1e4c9d8b80d700a5ce3e72f526fb0))
+
+- **ray**: Share pandas date semantics
+  ([`9c5d490`](https://github.com/maltzsama/sumeh/commit/9c5d490a80382b373bbb78556e3c5fb69ca1972e))
+
+- **sql-core**: Date rules with the shared clock, ISO text parsing and portable weekdays
+  ([`f6ff91f`](https://github.com/maltzsama/sumeh/commit/f6ff91fa4a495cbd5be9e53e2227e9f6f11bcc52))
+
+### Documentation
+
+- Document date rule semantics
+  ([`abc0af3`](https://github.com/maltzsama/sumeh/commit/abc0af34dd886a87c35c6190b59b37096b75bcdd))
+
+### Features
+
+- **core**: Add single clock and ISO date parser for date rules
+  ([`c6dd70b`](https://github.com/maltzsama/sumeh/commit/c6dd70bdba1634f55d108df5f5e549bd422a416c))
+
+### Refactoring
+
+- **core**: Drop unused date helpers and type the rule value parser
+  ([`d63f327`](https://github.com/maltzsama/sumeh/commit/d63f327bee99407555fbdbcb6a22d1976bd823c4))
+
+- **core**: Use union type hints in the clock
+  ([`a09a6b8`](https://github.com/maltzsama/sumeh/commit/a09a6b8018bda18f4e02b0adc0938482cfc93d5e))
+
+### Testing
+
+- Add cross-engine date conformance matrix
+  ([`b9ef6a2`](https://github.com/maltzsama/sumeh/commit/b9ef6a239d51927468ab790d677fe10f239aa40a))
+
+- Pass the spark fixture as a parameter in date tests
+  ([`876f970`](https://github.com/maltzsama/sumeh/commit/876f970ec572585c254fe304668f7e917f61ae7a))
+
+
 ## v3.3.1 (2026-12-15)
 
 ### Bug Fixes
