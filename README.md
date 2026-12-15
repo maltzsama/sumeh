@@ -759,7 +759,7 @@ sumeh/
 │   │   └── metrics.py          # MetricResult
 │   ├── rules/
 │   │   ├── manifest.json       # 50+ rule definitions — single source of truth
-│   │   └── rule_model.py       # RuleDefinition dataclass
+│   │   └── rule_definition.py  # RuleDefinition dataclass
 │   ├── logic/
 │   │   └── comparators.py      # Constraint classes per category
 │   ├── services/
