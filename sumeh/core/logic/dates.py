@@ -10,7 +10,7 @@ values); there is no conversion to UTC or to local time.
 
 import datetime
 import re
-from typing import Any, Optional
+from typing import Any
 
 # ``YYYY-MM-DD`` then optionally ``T``/space, time and offset.
 ISO_DATE_REGEX = (
@@ -40,19 +40,6 @@ WEEKDAY_NUMBERS = {
     "is_on_sunday": 6,
 }
 
-DATE_CHECKS = (
-    *DAYS_BEFORE_TODAY,
-    "is_past_date",
-    "is_future_date",
-    "is_date_after",
-    "is_date_before",
-    "is_date_between",
-    "is_on_weekday",
-    "is_on_weekend",
-    *WEEKDAY_NUMBERS,
-)
-
-
 def parse_iso_date(value: Any) -> datetime.date:
     """
     Return the calendar date of ``value``.
@@ -75,7 +62,7 @@ def parse_iso_date(value: Any) -> datetime.date:
     )
 
 
-def parse_rule_dates(check_type: str, value: Any) -> Optional[Any]:
+def parse_rule_dates(check_type: str, value: Any) -> Any:
     """
     Parse the ``value`` of a date rule: one date for ``is_date_after`` /
     ``is_date_before``, a ``(start, end)`` pair for ``is_date_between``, and
@@ -91,26 +78,3 @@ def parse_rule_dates(check_type: str, value: Any) -> Optional[Any]:
     if check_type in ("is_date_after", "is_date_before"):
         return parse_iso_date(value)
     return None
-
-
-def passes(check_type: str, day: datetime.date, today: datetime.date, bound: Any):
-    """Reference (scalar) implementation of every date rule for one date."""
-    if check_type in DAYS_BEFORE_TODAY:
-        return day == today - datetime.timedelta(days=DAYS_BEFORE_TODAY[check_type])
-    if check_type == "is_past_date":
-        return day < today
-    if check_type == "is_future_date":
-        return day > today
-    if check_type == "is_date_after":
-        return day > bound
-    if check_type == "is_date_before":
-        return day < bound
-    if check_type == "is_date_between":
-        return bound[0] <= day <= bound[1]
-    if check_type == "is_on_weekday":
-        return day.weekday() < 5
-    if check_type == "is_on_weekend":
-        return day.weekday() >= 5
-    if check_type in WEEKDAY_NUMBERS:
-        return day.weekday() == WEEKDAY_NUMBERS[check_type]
-    raise ValueError(f"Unknown date check: {check_type}")
