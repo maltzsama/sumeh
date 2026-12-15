@@ -96,7 +96,6 @@ def make_report(pass_rate=1.0, n_failed=0):
 
 
 class TestDDLCommand:
-
     def test_basic_invocation(self):
         result = runner.invoke(ddl_app, ["rules", "--dialect", "postgres"])
         assert result.exit_code == 0
@@ -145,7 +144,6 @@ class TestDDLCommand:
 
 
 class TestSQLCommand:
-
     def test_basic_invocation(self, rules_csv):
         result = runner.invoke(
             sql_app, [str(rules_csv), "--table", "users", "--dialect", "duckdb"]
@@ -187,7 +185,6 @@ class TestSQLCommand:
 
 
 class TestValidateCommand:
-
     def test_basic_invocation(self, data_csv, rules_csv):
         result = runner.invoke(validate_app, [str(data_csv), str(rules_csv)])
         assert result.exit_code == 0
@@ -306,10 +303,64 @@ class TestValidateCommand:
         assert result.exit_code == 0
 
 
+class TestFailOnErrorUsesOk:
+    def test_errored_rule_fails_the_gate(self, tmp_path):
+        data = tmp_path / "data.csv"
+        pd.DataFrame({"d": ["x", "y"], "x": [1, 2]}).to_csv(data, index=False)
+        rules = tmp_path / "rules.csv"
+        rules.write_text(
+            "field,check_type,threshold\nd,is_past_date,1.0\nx,is_positive,0.0\n"
+        )
+        result = runner.invoke(
+            validate_app,
+            [str(data), str(rules), "--engine", "duckdb", "--fail-on-error"],
+        )
+        assert result.exit_code != 0
+
+    def test_skipped_rule_does_not_fail_the_gate(self, tmp_path):
+        data = tmp_path / "data.csv"
+        pd.DataFrame({"x": [1, -1]}).to_csv(data, index=False)
+        rules = tmp_path / "rules.csv"
+        rules.write_text(
+            "field,check_type,threshold,execute\nx,is_positive,1.0,false\n"
+            "x,is_complete,1.0,true\n"
+        )
+        result = runner.invoke(validate_app, [str(data), str(rules), "--fail-on-error"])
+        assert result.exit_code == 0
+
+
 # CLI utils
 
 
 class TestCLIUtils:
+    def test_print_summary_shows_skipped_and_error_message(self, capsys):
+        report = ValidationReport(
+            results=[
+                ValidationResult(
+                    check_type="is_positive",
+                    field="x",
+                    status=ValidationStatus.SKIPPED,
+                    message="Skipped: execute=False",
+                ),
+                ValidationResult(
+                    check_type="is_past_date",
+                    field="d",
+                    status=ValidationStatus.ERROR,
+                    message="Binder Error",
+                ),
+            ],
+            total_rows=2,
+            execution_time_ms=1.0,
+            engine="duckdb",
+            error_message="boom",
+        )
+        print_summary(report)
+        print_table(report)
+        out = capsys.readouterr().out
+        assert "Skipped:" in out
+        assert "Run error" in out
+        assert "boom" in out
+        assert "Binder Error" in out
 
     def test_print_summary_no_failures(self, capsys):
         from rich.console import Console

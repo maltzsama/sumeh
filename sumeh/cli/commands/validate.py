@@ -142,7 +142,7 @@ def validate(
         _save_outputs(report, output, quarantine, engine.value)
 
         # Exit code
-        if fail_on_error and report.pass_rate < 1.0:
+        if fail_on_error and not report.ok:
             raise typer.Exit(code=1)
 
     except typer.Exit:
