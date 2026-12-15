@@ -84,7 +84,7 @@ def validate(
         metadata = {}
         metric_value = 0.0
 
-        if rule.check_type.startswith("has_"):
+        if rule.is_applicable_for_level("TABLE"):
             metric_value = float(raw_val)
             metadata = {"metric": rule.check_type, "value": metric_value}
         else:
