@@ -13,7 +13,7 @@ from sumeh.core.models.validation import (
     ValidationStatus,
 )
 from sumeh.core.rules.rule_definition import RuleDefinition
-from sumeh.engines.sql_core.registry import get_constraint
+from sumeh.engines.sql_core.registry import get_analyzer, get_constraint
 
 
 def validate_results(
@@ -28,16 +28,15 @@ def validate_results(
     """
     results = []
 
-    # Create a lookup map for rules
-    rule_map: Dict[str, RuleDefinition] = {
-        getattr(r, "id", None) or f"{r.check_type}:{r.field}": r for r in rules
-    }
+    # The compiler emits one metric per rule that has an analyzer, in order.
+    # Pair rule ids with rules positionally instead of by (check_type, field),
+    # which collides when two rules share both.
+    if len(rules) == len(rule_ids):
+        compiled_rules = list(rules)
+    else:
+        compiled_rules = [r for r in rules if get_analyzer(r.check_type)]
 
-    for i, r_id in enumerate(rule_ids):
-        rule = rule_map.get(r_id)
-        if not rule:
-            continue
-
+    for i, (r_id, rule) in enumerate(zip(rule_ids, compiled_rules, strict=False)):
         # Raw value from SQL (usually float pass_rate or aggregation result)
         raw_val = metrics_row[i]
 
