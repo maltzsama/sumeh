@@ -9,7 +9,7 @@ from typing import List, Optional, Any
 try:
     from google.cloud import bigquery
 except ImportError:
-    bigquery = None
+    bigquery = None  # type: ignore[assignment]  # optional dependency
 
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_model import RuleDefinition

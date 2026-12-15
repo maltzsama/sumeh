@@ -7,7 +7,7 @@ without requiring separate or redundant data scans.
 """
 
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, cast
 
 from sumeh.core.rules.rule_model import RuleDefinition
 from sumeh.core.services.schema.validator import extract_schema
@@ -39,7 +39,7 @@ class DataProfiler:
             df_target = DataProfiler._sample_df(df_target, sample_size)
 
         # 2. Extract schema (O(1) operation)
-        schema_info = extract_schema(df_target, as_json=False)
+        schema_info = cast(Dict[str, dict], extract_schema(df_target, as_json=False))
 
         # 3. Dynamic Rule Generation for Profiling
         profiling_rules = []
@@ -122,7 +122,7 @@ class DataProfiler:
                     column_profiles[col]["null_count"] = report.total_rows
 
         # Calculate derived metrics (e.g., Uniqueness)
-        for col, stats in column_profiles.items():
+        for stats in column_profiles.values():
             if "distinct_count" in stats and "row_count" in stats:
                 # Defensive check: Ensure no division by zero or NoneType operations
                 distinct = stats.get("distinct_count") or 0

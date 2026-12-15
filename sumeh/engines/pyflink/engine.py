@@ -27,10 +27,11 @@ def register_udfs(table_env):
         >>> sumeh_pyflink.register_udfs(t_env)
     """
     try:
-        from pyflink.table import DataTypes
-        from pyflink.table.udf import udf
-    except ImportError:
-        raise ImportError("PyFlink not installed. Run: pip install apache-flink")
+        import pyflink.table  # noqa: F401
+    except ImportError as err:
+        raise ImportError(
+            "PyFlink not installed. Run: pip install apache-flink"
+        ) from err
 
     # Get all UDFs from udfs.py
     udfs = get_all_udfs()

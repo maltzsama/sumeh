@@ -79,7 +79,7 @@ def validate(
         engine_module = getattr(sumeh, engine.value)
 
         # Validate
-        console.print(f"🔍 Running validation...")
+        console.print("🔍 Running validation...")
         report = engine_module.validate(df, rules)
 
         # Print report
@@ -113,4 +113,4 @@ def validate(
 
     except Exception as e:
         console.print(f"[red]❌ Error: {e}[/red]")
-        raise typer.Exit(code=1)
+        raise typer.Exit(code=1) from e

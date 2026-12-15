@@ -171,7 +171,7 @@ def validate(
             generated_sql=sql_query,
         )
 
-    except Exception as e:
+    except Exception:
         return ValidationReport(
             results=[],
             total_rows=0,

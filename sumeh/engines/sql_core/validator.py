@@ -49,7 +49,6 @@ def validate_results(
         # Estimate failure count based on pass rate (if it's a rate check)
         # Note: SQLCore analyzers usually return Pass Rate (0.0 to 1.0)
         metadata: Dict[str, Any] = {}
-        affected_ids: List[int] = []
 
         try:
             val_float = float(raw_val) if raw_val is not None else 0.0

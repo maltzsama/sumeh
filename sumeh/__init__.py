@@ -76,74 +76,74 @@ from sumeh.generators import SQLGenerator
 try:
     from sumeh.engines import pandas
 except ImportError:
-    pandas = None
+    pandas = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import polars
 except ImportError:
-    polars = None
+    polars = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import pyspark
 except ImportError:
-    pyspark = None
+    pyspark = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import dask
 except ImportError:
-    dask = None
+    dask = None  # type: ignore[assignment]  # optional engine
 
 # Streaming & ML
 try:
     from sumeh.engines import ray
 except ImportError:
-    ray = None
+    ray = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import pyflink
 except ImportError:
-    pyflink = None
+    pyflink = None  # type: ignore[assignment]  # optional engine
 
 # SQL Engines
 try:
     from sumeh.engines import duckdb
 except ImportError:
-    duckdb = None
+    duckdb = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import bigquery
 except ImportError:
-    bigquery = None
+    bigquery = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import snowflake
 except ImportError:
-    snowflake = None
+    snowflake = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import redshift
 except ImportError:
-    redshift = None
+    redshift = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import athena
 except ImportError:
-    athena = None
+    athena = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import trino
 except ImportError:
-    trino = None
+    trino = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import doris
 except ImportError:
-    doris = None
+    doris = None  # type: ignore[assignment]  # optional engine
 
 try:
     from sumeh.engines import sql_core
 except ImportError:
-    sql_core = None
+    sql_core = None  # type: ignore[assignment]  # optional engine
 
 # List of available engines (for warning)
 _available_engines = [
@@ -178,7 +178,8 @@ if not _available_engines:
         "Install at least one engine:\n"
         "  pip install sumeh[pandas]   # For pandas\n"
         "  pip install sumeh[pyspark]  # For PySpark\n"
-        "  pip install sumeh[all]      # For all engines"
+        "  pip install sumeh[all]      # For all engines",
+        stacklevel=2,
     )
 
 # ============================================================================

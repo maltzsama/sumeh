@@ -6,6 +6,7 @@ Covers:
 """
 
 import pytest
+from sqlglot.errors import ParseError
 
 from sumeh.generators.transpiler import transpile
 
@@ -34,7 +35,7 @@ class TestTranspileBasic:
         assert "users" in result
 
     def test_invalid_sql_raises(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ParseError):
             transpile("THIS IS NOT SQL @@##", "postgres", "mysql")
 
 
