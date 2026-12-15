@@ -8,6 +8,7 @@ that is not a date or an ISO date string fails.
 """
 
 import datetime
+import math
 from typing import Any, Tuple
 
 import pandas as pd
@@ -24,7 +25,7 @@ def _scalar_day(value: Any) -> Tuple[Any, bool]:
     """Return ``(Timestamp | NaT, invalid)`` for one non-vectorized value."""
     if value is None or value is pd.NA or value is pd.NaT:
         return pd.NaT, False
-    if isinstance(value, float) and value != value:
+    if isinstance(value, float) and math.isnan(value):
         return pd.NaT, False
     try:
         return pd.Timestamp(parse_iso_date(value)), False
