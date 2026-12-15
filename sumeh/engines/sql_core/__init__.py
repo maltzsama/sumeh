@@ -26,9 +26,11 @@ Example:
 """
 
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.runner import run_with_isolation
 from sumeh.engines.sql_core.validator import validate_results
 
 __all__ = [
     "compile_rules_to_sql",
     "validate_results",
+    "run_with_isolation",
 ]

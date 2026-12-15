@@ -11,10 +11,11 @@ try:
 except ImportError:
     bigquery = None  # type: ignore[assignment]  # optional dependency
 
+from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
-from sumeh.engines.sql_core.validator import validate_results
+from sumeh.engines.sql_core.runner import run_with_isolation
 
 
 def _format_table_id(table_id: str) -> str:
@@ -62,70 +63,60 @@ def validate(
     if client is None:
         client = bigquery.Client(project=project_id, location=location)
 
-    # 2. COMPILE SQL (Dialect = BigQuery)
-    try:
-        sql_query, rule_ids = compile_rules_to_sql(
-            rules=rules,
-            table_name=f"`{table_id}`",  # Enforce backticks for BQ safety
-            dialect="bigquery",
-        )
-    except Exception as e:
-        return ValidationReport(
-            results=[],
-            total_rows=0,
-            engine="bigquery",
-            execution_time_ms=0,
-            error_message=f"Compilation Error: {str(e)}",
-        )
+    # 2. Rules with execute=False are never compiled or executed
+    runnable, skipped = split_skipped(rules)
 
-    if not sql_query:
-        return ValidationReport(
-            results=[], total_rows=0, engine="bigquery", execution_time_ms=0
-        )
-
-    # 3. GET TOTAL ROWS (Fast Metadata Check)
+    # 3. GET TOTAL ROWS (fast metadata check)
     try:
         table_ref = client.get_table(table_id)
         total_rows = table_ref.num_rows
     except Exception:
-        # Fallback se for view ou query
+        # Fallback for views or when metadata is unavailable
         try:
             total_rows_job = client.query(f"SELECT COUNT(*) FROM `{table_id}`")
             total_rows = list(total_rows_job.result())[0][0]
-        except Exception:
-            total_rows = 0
+        except Exception as e:
+            return ValidationReport(
+                results=[],
+                total_rows=0,
+                execution_time_ms=(time.time() - start_time) * 1000,
+                engine="bigquery",
+                error_message=f"Table access error: {e}",
+            )
 
-    # 4. EXECUTE VALIDATION (The "Single Pass")
-    try:
-        query_job = client.query(sql_query)
-        rows = list(query_job.result())
-
+    # 4. EXECUTE VALIDATION (single pass, per-rule fallback if it fails)
+    def execute_row(sql: str):
+        rows = list(client.query(sql).result())
         if not rows:
-            raise ValueError("Query returned no results")
+            return None
+        return tuple(rows[0].values())
 
-        metrics_row = rows[0]
-
-    except Exception as e:
-        return ValidationReport(
-            results=[],
-            total_rows=total_rows,
-            execution_time_ms=(time.time() - start_time) * 1000,
-            engine="bigquery",
-            error_message=f"Execution Error: {str(e)}",
-        )
-
-    # 5. VALIDATE (Delegate to SQL Core)
-    metrics_tuple = tuple(metrics_row.values())
-
-    results = validate_results(
-        metrics_row=metrics_tuple, rule_ids=rule_ids, rules=rules, total_rows=total_rows
-    )
+    executed: list = []
+    generated_sql = ""
+    if runnable:
+        try:
+            executed, generated_sql = run_with_isolation(
+                runnable,
+                f"`{table_id}`",  # Enforce backticks for BQ safety
+                "bigquery",
+                execute_row,
+                total_rows,
+            )
+        except Exception as e:
+            return ValidationReport(
+                results=[],
+                total_rows=total_rows,
+                execution_time_ms=(time.time() - start_time) * 1000,
+                engine="bigquery",
+                error_message=f"Execution Error: {str(e)}",
+            )
 
     return ValidationReport(
-        results=results,
+        results=merge_results(len(rules), executed, skipped),
         total_rows=total_rows,
         execution_time_ms=(time.time() - start_time) * 1000,
         engine="bigquery",
+        generated_sql=generated_sql,
     )
 
 

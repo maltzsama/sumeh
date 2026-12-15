@@ -12,10 +12,11 @@ Two modes:
 import time
 from typing import List, Optional, Any
 
+from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
-from sumeh.engines.sql_core.validator import validate_results
+from sumeh.engines.sql_core.runner import run_with_isolation
 
 
 def get_validation_sql(
@@ -97,45 +98,43 @@ def validate(
             cursor = connection.cursor()
             cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
             total_rows = cursor.fetchone()[0]
-        except Exception:
+        except Exception as e:
             return ValidationReport(
                 results=[],
                 total_rows=0,
                 execution_time_ms=(time.time() - start_time) * 1000,
                 engine="trino",
+                error_message=f"Table access error: {e}",
             )
 
-        # Compile and execute validation
-        sql_query, rule_ids = compile_rules_to_sql(rules, table_name, dialect="trino")
-        if not sql_query:
-            return ValidationReport(
-                results=[],
-                total_rows=total_rows,
-                execution_time_ms=(time.time() - start_time) * 1000,
-                engine="trino",
-                generated_sql="",
+        # Rules with execute=False are never compiled or executed
+        runnable, skipped = split_skipped(rules)
+
+        def execute_row(sql: str):
+            cursor.execute(sql)
+            return cursor.fetchone()
+
+        executed: list = []
+        generated_sql = ""
+        if runnable:
+            # Single query first; per-rule fallback if it fails
+            executed, generated_sql = run_with_isolation(
+                runnable, table_name, "trino", execute_row, total_rows
             )
-
-        cursor.execute(sql_query)
-        metrics_row = cursor.fetchone()
-
-        if metrics_row is None:
-            raise ValueError("Validation query returned no results.")
-
-        results = validate_results(metrics_row, rule_ids, rules, total_rows)
 
         return ValidationReport(
-            results=results,
+            results=merge_results(len(rules), executed, skipped),
             total_rows=total_rows,
             execution_time_ms=(time.time() - start_time) * 1000,
             engine="trino",
-            generated_sql=sql_query,
+            generated_sql=generated_sql,
         )
 
-    except Exception:
+    except Exception as e:
         return ValidationReport(
             results=[],
             total_rows=0,
             execution_time_ms=(time.time() - start_time) * 1000,
             engine="trino",
+            error_message=f"Trino Engine Error: {e}",
         )
