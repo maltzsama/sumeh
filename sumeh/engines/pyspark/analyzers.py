@@ -300,7 +300,7 @@ class LegitAnalyzer(RowAnalyzer):
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
         field = str(rule.field)
         _require_columns(df, field)
-        return _missing(df, field) | (F.trim(F.col(field).cast("string")) == "")
+        return _missing(df, field) | ~F.col(field).cast("string").rlike(r"\S")
 
 
 # DATE ANALYZERS
