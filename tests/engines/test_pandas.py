@@ -637,3 +637,11 @@ class TestPatternMissingValues:
         assert metric.value == 0.5
         assert metric.affected_row_ids == [0]
 
+
+class TestRevalidation:
+    def test_validating_a_validated_dataframe_does_not_crash(self):
+        df = pd.DataFrame({"x": [1, -1, 2]})
+        rules = [RuleDefinition(field="x", check_type="is_positive")]
+        first = validate(df, rules)
+        second = validate(first.df, rules)
+        assert [len(e) for e in second.df["_dq_errors"]] == [0, 1, 0]
