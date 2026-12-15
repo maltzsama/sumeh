@@ -75,6 +75,38 @@ class SQLGenerator:
         "tsql",
     ]
 
+    # Options accepted per dialect; anything else raises instead of being dropped.
+    DIALECT_OPTIONS = {
+        "bigquery": frozenset({"partition_by", "cluster_by"}),
+        "snowflake": frozenset({"cluster_by"}),
+        "redshift": frozenset({"distkey", "sortkey"}),
+        "athena": frozenset({"location", "format"}),
+        "mysql": frozenset({"engine"}),
+        "databricks": frozenset({"partition_by", "cluster_by", "location"}),
+    }
+
+    @classmethod
+    def _validate_options(cls, dialect: str, kwargs: dict) -> None:
+        """Reject options the dialect does not support (empty values ignored)."""
+        given = sorted(k for k, v in kwargs.items() if v not in (None, "", [], ()))
+        supported = cls.DIALECT_OPTIONS.get(dialect, frozenset())
+        unsupported = [k for k in given if k not in supported]
+        if unsupported:
+            allowed = ", ".join(sorted(supported)) or "none"
+            raise ValueError(
+                f"Option(s) {', '.join(unsupported)} not supported for dialect "
+                f"'{dialect}'. Supported options: {allowed}"
+            )
+        if (
+            dialect == "databricks"
+            and kwargs.get("partition_by")
+            and kwargs.get("cluster_by")
+        ):
+            raise ValueError(
+                "Databricks does not allow PARTITIONED BY and CLUSTER BY together; "
+                "pass only one of partition_by or cluster_by"
+            )
+
     @classmethod
     def generate(
         cls, table: str, dialect: str, schema: Optional[str] = None, **kwargs
@@ -98,6 +130,8 @@ class SQLGenerator:
         if dialect_lower not in cls.SUPPORTED_DIALECTS:
             available = ", ".join(sorted(cls.SUPPORTED_DIALECTS))
             raise ValueError(f"Unknown dialect '{dialect}'. Available: {available}")
+
+        cls._validate_options(dialect_lower, kwargs)
 
         tables = list(cls.TABLE_SCHEMAS.keys()) if table == "all" else [table]
         if table != "all" and table not in cls.TABLE_SCHEMAS:
@@ -147,6 +181,11 @@ class SQLGenerator:
             names = [names]
         return ", ".join(exp.to_identifier(n).sql(dialect=dialect) for n in names)
 
+    @staticmethod
+    def _string_literal(value: str, dialect: str) -> str:
+        """Render ``value`` as an escaped string literal for the dialect."""
+        return exp.Literal.string(str(value)).sql(dialect=dialect)
+
     @classmethod
     def _apply_dialect_customizations(
         cls,
@@ -178,9 +217,26 @@ class SQLGenerator:
             if kwargs.get("sortkey"):
                 options.append(f"SORTKEY({cls._columns(kwargs['sortkey'], dialect)})")
 
+        elif dialect == "databricks":
+            options.append("USING DELTA")
+            if kwargs.get("partition_by"):
+                options.append(
+                    f"PARTITIONED BY ({cls._columns(kwargs['partition_by'], dialect)})"
+                )
+            if kwargs.get("cluster_by"):
+                options.append(
+                    f"CLUSTER BY ({cls._columns(kwargs['cluster_by'], dialect)})"
+                )
+            if kwargs.get("location"):
+                options.append(
+                    f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
+                )
+
         elif dialect == "athena":
             if kwargs.get("location"):
-                options.append(f"LOCATION '{kwargs['location']}'")
+                options.append(
+                    f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
+                )
             if kwargs.get("format"):
                 options.append(f"STORED AS {kwargs['format']}")
 
