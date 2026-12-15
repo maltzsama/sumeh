@@ -2,6 +2,40 @@
 
 <!-- version list -->
 
+## v3.1.0 (2026-12-15)
+
+### Bug Fixes
+
+- **cli**: Gate --fail-on-error on report.ok and show skipped/errors
+  ([`c29f7bd`](https://github.com/maltzsama/sumeh/commit/c29f7bd724861b078208012dd5139af016a7ead4))
+
+- **config**: Honor the execute column when loading rules from CSV
+  ([`e900b28`](https://github.com/maltzsama/sumeh/commit/e900b28f4c3fe93e104a57f1a0514143502723a5))
+
+- **dask**: Isolate per-rule failures and stop dropping rules silently
+  ([`d0f87f8`](https://github.com/maltzsama/sumeh/commit/d0f87f844ac56b305b03d2d1c721742032c226c0))
+
+- **engines**: Report execute=False rules as SKIPPED in pandas, polars, pyspark and ray
+  ([`110eae6`](https://github.com/maltzsama/sumeh/commit/110eae652ee2f565d06978fb5df5d331674f3b15))
+
+- **exporters**: Map SKIPPED results to Aborted in OpenMetadata
+  ([`90d0c9a`](https://github.com/maltzsama/sumeh/commit/90d0c9a9f90df1d51bb4bc8d8febb539faf54728))
+
+- **pyflink**: Leave execute=False rules out of the generated query
+  ([`fafc429`](https://github.com/maltzsama/sumeh/commit/fafc42901e4ac9263bb6bf8efdda430ef5869623))
+
+- **sql**: Classify row vs table level by rule level in sql_core validator
+  ([`1328bd7`](https://github.com/maltzsama/sumeh/commit/1328bd72c60fd90b7b2d886b98dc98f99f049d59))
+
+- **sql**: Isolate failing rules in SQL engines and report skipped rules
+  ([`6d8b983`](https://github.com/maltzsama/sumeh/commit/6d8b98347d7813ccf8674e138eb43e412e47b8c2))
+
+### Features
+
+- **core**: Add SKIPPED status and report ok/skipped properties
+  ([`4804d8a`](https://github.com/maltzsama/sumeh/commit/4804d8a4bd36ee39c91b8424722704baf781d2e5))
+
+
 ## v3.0.1 (2026-12-15)
 
 ### Bug Fixes
