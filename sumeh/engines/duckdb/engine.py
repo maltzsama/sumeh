@@ -8,11 +8,12 @@ from typing import List, Union, Any, Optional
 
 import duckdb
 
+from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport, ValidationStatus
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.duckdb.validator import ValidatedDuckDBDataFrame
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
-from sumeh.engines.sql_core.validator import validate_results
+from sumeh.engines.sql_core.runner import run_with_isolation
 
 
 def _fetch_scalar(con, sql: str):
@@ -46,6 +47,8 @@ def validate(
     start_time = time.time()
     con = None
     should_close = False
+
+    generated_sql = ""
 
     try:
         if isinstance(df, duckdb.DuckDBPyRelation):
@@ -88,26 +91,23 @@ def validate(
                 else _fetch_scalar(con, f"SELECT COUNT(*) FROM {table_name}")
             )
 
-        # --- SQL aggregated validation ---
-        sql_query, rule_ids = compile_rules_to_sql(rules, table_name, dialect="duckdb")
-        if not sql_query:
-            return ValidationReport(
-                results=[],
+        # --- SQL aggregated validation (single query, per-rule isolation on failure) ---
+        runnable, skipped = split_skipped(rules)
+        executed: list = []
+        if runnable:
+            executed, generated_sql = run_with_isolation(
+                runnable,
+                table_name,
+                "duckdb",
+                lambda sql: con.execute(sql).fetchone(),
                 total_rows=total_rows,
-                engine="duckdb",
-                execution_time_ms=(time.time() - start_time) * 1000,
             )
-
-        metrics_row = con.execute(sql_query).fetchone()
-        if metrics_row is None:
-            raise ValueError("Validation query returned no results.")
-
-        results = validate_results(metrics_row, rule_ids, rules, total_rows=total_rows)
+        results = merge_results(len(rules), executed, skipped)
 
         # --- Bifurcation (optional) ---
         df_validated = None
         if bifurcate:
-            df_validated = _bifurcate(con, table_name, rules, results)
+            df_validated = _bifurcate(con, table_name, runnable, results)
 
         return ValidationReport(
             results=results,
@@ -115,6 +115,7 @@ def validate(
             execution_time_ms=(time.time() - start_time) * 1000,
             engine="duckdb",
             df_validated=df_validated,
+            generated_sql=generated_sql or None,
         )
 
     except Exception as e:

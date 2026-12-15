@@ -16,6 +16,7 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
+from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.polars.dataframe import ValidatedPolarsDataFrame
 from sumeh.engines.polars.registry import get_analyzer, get_constraint
@@ -45,8 +46,8 @@ def validate(
         row_idx += "_"
     df = df.with_row_index(row_idx)
 
-    row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
-    table_rules = [r for r in rules if r.is_applicable_for_level("TABLE")]
+    runnable, skipped = split_skipped(rules)
+    row_rules, table_rules, order = partition_by_level(runnable)
 
     results = []
 
@@ -113,6 +114,8 @@ def validate(
     # Table validations
     if table_rules:
         results.extend(_validate_table_level(df, table_rules, baseline_provider))
+
+    results = merge_results(len(rules), results, skipped, order)
 
     # Clean up
     df = df.drop(row_idx)

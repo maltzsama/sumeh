@@ -332,3 +332,61 @@ class TestValidationReportDunders:
         r = repr(report)
         assert "2" in r
         assert "fail" in r.lower() or "FAIL" in r
+
+
+# ValidationReport - report integrity (skipped, ok, crashed runs)
+
+
+class TestReportIntegrity:
+    def test_skipped_status_exists(self):
+        assert ValidationStatus.SKIPPED.value == "SKIPPED"
+
+    def test_skipped_excluded_from_pass_rate(self):
+        report = make_report(
+            [
+                make_result(status=ValidationStatus.PASS),
+                make_result(status=ValidationStatus.FAIL),
+                make_result(status=ValidationStatus.SKIPPED),
+                make_result(status=ValidationStatus.SKIPPED),
+            ]
+        )
+        assert report.pass_rate == pytest.approx(0.5)
+        assert len(report.skipped) == 2
+
+    def test_only_skipped_pass_rate_is_one(self):
+        report = make_report([make_result(status=ValidationStatus.SKIPPED)])
+        assert report.pass_rate == pytest.approx(1.0)
+        assert report.ok
+
+    def test_crashed_run_pass_rate_is_zero(self):
+        report = make_report([])
+        report.error_message = "boom"
+        assert report.pass_rate == 0.0
+        assert not report.ok
+
+    def test_ok_false_on_fail_or_error(self):
+        assert not make_report([make_result(status=ValidationStatus.FAIL)]).ok
+        assert not make_report([make_result(status=ValidationStatus.ERROR)]).ok
+
+    def test_ok_true_when_pass_and_skipped(self):
+        report = make_report(
+            [
+                make_result(status=ValidationStatus.PASS),
+                make_result(status=ValidationStatus.SKIPPED),
+            ]
+        )
+        assert report.ok
+
+    def test_summary_includes_integrity_fields(self):
+        report = make_report([make_result(status=ValidationStatus.SKIPPED)])
+        report.error_message = "boom"
+        s = report.summary()
+        assert s["skipped"] == 1
+        assert s["ok"] is False
+        assert s["error_message"] == "boom"
+        assert s["pass_rate"] == 0.0
+
+    def test_repr_shows_error(self):
+        report = make_report([])
+        report.error_message = "boom"
+        assert "boom" in repr(report)

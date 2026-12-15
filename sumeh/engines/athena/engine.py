@@ -12,10 +12,11 @@ Two modes:
 import time
 from typing import List, Optional, Any
 
+from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
-from sumeh.engines.sql_core.validator import validate_results
+from sumeh.engines.sql_core.runner import run_with_isolation
 
 
 def get_validation_sql(
@@ -116,67 +117,58 @@ def validate(
                 count_results["ResultSet"]["Rows"][1]["Data"][0]["VarCharValue"]
             )
 
-        except Exception:
+        except Exception as e:
             return ValidationReport(
                 results=[],
                 total_rows=0,
                 execution_time_ms=(time.time() - start_time) * 1000,
                 engine="athena",
+                error_message=f"Table access error: {e}",
             )
 
-        # Compile validation SQL
-        sql_query, rule_ids = compile_rules_to_sql(rules, table_name, dialect="athena")
-        if not sql_query:
-            return ValidationReport(
-                results=[],
-                total_rows=total_rows,
-                execution_time_ms=(time.time() - start_time) * 1000,
-                engine="athena",
-                generated_sql="",
+        # Rules with execute=False are never compiled or executed
+        runnable, skipped = split_skipped(rules)
+
+        def execute_row(sql: str):
+            response = client.start_query_execution(
+                QueryString=sql,
+                QueryExecutionContext={"Database": database},
+                ResultConfiguration={"OutputLocation": s3_output_location},
             )
+            query_id = response["QueryExecutionId"]
+            _wait_for_query(client, query_id, poll_interval, max_wait)
+            rows = client.get_query_results(QueryExecutionId=query_id)["ResultSet"][
+                "Rows"
+            ]
+            # First row is the header
+            if len(rows) < 2:
+                return None
+            raw = tuple(col.get("VarCharValue") for col in rows[1]["Data"])
+            return tuple(float(v) if v else 0.0 for v in raw)
 
-        # Execute validation query (async)
-        response = client.start_query_execution(
-            QueryString=sql_query,
-            QueryExecutionContext={"Database": database},
-            ResultConfiguration={"OutputLocation": s3_output_location},
-        )
-        query_id = response["QueryExecutionId"]
-
-        # Poll for results
-        _wait_for_query(client, query_id, poll_interval, max_wait)
-
-        # Get results
-        results_response = client.get_query_results(QueryExecutionId=query_id)
-
-        # Parse metrics row (skip header row)
-        if len(results_response["ResultSet"]["Rows"]) < 2:
-            raise ValueError("Validation query returned no results.")
-
-        metrics_row = tuple(
-            col.get("VarCharValue")
-            for col in results_response["ResultSet"]["Rows"][1]["Data"]
-        )
-
-        # Convert string values to float
-        metrics_row = tuple(float(v) if v else 0.0 for v in metrics_row)
-
-        results = validate_results(metrics_row, rule_ids, rules, total_rows)
+        executed: list = []
+        generated_sql = ""
+        if runnable:
+            # Single query first; per-rule fallback if it fails
+            executed, generated_sql = run_with_isolation(
+                runnable, table_name, "athena", execute_row, total_rows
+            )
 
         return ValidationReport(
-            results=results,
+            results=merge_results(len(rules), executed, skipped),
             total_rows=total_rows,
             execution_time_ms=(time.time() - start_time) * 1000,
             engine="athena",
-            generated_sql=sql_query,
+            generated_sql=generated_sql,
         )
 
-    except Exception:
+    except Exception as e:
         return ValidationReport(
             results=[],
             total_rows=0,
             execution_time_ms=(time.time() - start_time) * 1000,
             engine="athena",
+            error_message=f"Athena Engine Error: {e}",
         )
 
 

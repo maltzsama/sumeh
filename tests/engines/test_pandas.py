@@ -599,7 +599,7 @@ class TestPandasValidate:
     def test_execute_false_skips_rule(self, df_base):
         rules = [RuleDefinition(field="email", check_type="is_complete", execute=False)]
         report = validate(df_base, rules)
-        assert report.results[0].status == ValidationStatus.ERROR
+        assert report.results[0].status == ValidationStatus.SKIPPED
         assert "Skipped" in report.results[0].message
 
     def test_mixed_row_and_table_rules(self):

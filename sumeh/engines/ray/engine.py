@@ -15,6 +15,7 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
+from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 
@@ -46,7 +47,9 @@ def validate(
     # Process rules
     validation_results = []
 
-    for rule in rules:
+    runnable, skipped = split_skipped(rules)
+
+    for rule in runnable:
         # Only row-level rules supported
         if not rule.is_applicable_for_level("ROW"):
             validation_results.append(
@@ -140,7 +143,7 @@ def validate(
             )
 
     return ValidationReport(
-        results=validation_results,
+        results=merge_results(len(rules), validation_results, skipped),
         total_rows=total_rows,
         execution_time_ms=(time.time() - start_time) * 1000,
         engine="ray",

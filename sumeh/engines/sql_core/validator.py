@@ -63,7 +63,7 @@ def validate_results(
         metadata: Dict[str, Any] = {}
 
         try:
-            is_row_level = rule.check_type.startswith(("is_", "has_pattern", "not_"))
+            is_row_level = rule.is_applicable_for_level("ROW")
             val_float = _resolve_value(raw_val, is_row_level, total_rows)
 
             if is_row_level and val_float is not None:
@@ -72,6 +72,7 @@ def validate_results(
                     "fail_count": fail_count,
                     "null_count": fail_count,  # For completeness
                     "duplicate_count": fail_count,  # For uniqueness
+                    "incomplete_count": fail_count,  # For multi-field completeness
                     "total_count": total_rows,
                 }
             else:

@@ -292,3 +292,17 @@ def test_save_creates_parent_directories_or_raises(tmp_path):
     output = tmp_path / "out.csv"
     save_rules_csv(rules, output)
     assert output.exists()
+
+
+def test_load_rules_csv_parses_execute_column(tmp_path):
+    from sumeh.config.csv import load_rules_csv
+
+    p = tmp_path / "rules.csv"
+    p.write_text(
+        "field,check_type,execute\n"
+        "a,is_complete,false\n"
+        "b,is_complete,true\n"
+        "c,is_complete,\n"
+    )
+    rules = load_rules_csv(p)
+    assert [r.execute for r in rules] == [False, True, True]
