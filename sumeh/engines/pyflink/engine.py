@@ -6,6 +6,7 @@ Coordinates UDF registration, SQL generation, and validation execution.
 
 from typing import List
 
+from sumeh.core.engine_support import split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pyflink.dataframe import ValidatedFlinkTable
 from sumeh.engines.pyflink.sql_generator import generate_validation_sql
@@ -69,8 +70,11 @@ def validate(table_env, rules: List[RuleDefinition], table_name: str):
     # Register UDFs
     register_udfs(table_env)
 
+    # Rules with execute=False are never part of the generated query
+    runnable, _ = split_skipped(rules)
+
     # Generate SQL
-    sql = generate_validation_sql(rules, table_name)
+    sql = generate_validation_sql(runnable, table_name)
 
     # Execute query and wrap
     table = table_env.sql_query(sql)
