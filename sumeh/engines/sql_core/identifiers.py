@@ -14,6 +14,10 @@ from sqlglot.errors import SqlglotError
 
 _PART_KEYS = ("this", "db", "catalog")
 
+# Dialects where quoting does not change case semantics and is required for
+# common names (BigQuery project ids contain dashes: my-project-123).
+_ALWAYS_QUOTE = frozenset({"bigquery"})
+
 
 def table_expr(name: str, dialect: Optional[str] = None) -> exp.Table:
     """
@@ -38,6 +42,9 @@ def table_expr(name: str, dialect: Optional[str] = None) -> exp.Table:
 
     if not isinstance(table, exp.Table) or not _is_plain(table):
         raise ValueError(f"Invalid table name {name!r}: not a plain table reference.")
+    if dialect in _ALWAYS_QUOTE:
+        for part in table.find_all(exp.Identifier):
+            part.set("quoted", True)
     return table
 
 
@@ -58,6 +65,7 @@ def table_sql(name: str, dialect: Optional[str] = None) -> str:
     """
     Render ``name`` for ``dialect``. Unquoted parts stay unquoted (quoting
     would change case sensitivity); parts that were quoted stay quoted.
+    BigQuery is the exception: every part is always backtick-quoted.
     """
     return table_expr(name, dialect).sql(dialect=dialect)
 

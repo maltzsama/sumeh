@@ -45,7 +45,7 @@ BAD_NAMES = [
         ('"my table"', "duckdb", '"my table"'),
         ('s."my table"', "duckdb", 's."my table"'),
         ("`proj.ds.tbl`", "bigquery", "`proj.ds.tbl`"),
-        ("proj.ds.tbl", "bigquery", "proj.ds.tbl"),
+        ("proj.ds.tbl", "bigquery", "`proj`.`ds`.`tbl`"),
         ("`my table`", "mysql", "`my table`"),
     ],
 )
@@ -76,7 +76,7 @@ def test_table_expr_rejects_non_string():
         ("redshift", 'SELECT COUNT(*) FROM s."my table"'),
         ("trino", 'SELECT COUNT(*) FROM s."my table"'),
         ("athena", 'SELECT COUNT(*) FROM s."my table"'),
-        ("bigquery", "SELECT COUNT(*) FROM s.`my table`"),
+        ("bigquery", "SELECT COUNT(*) FROM `s`.`my table`"),
         ("doris", "SELECT COUNT(*) FROM s.`my table`"),
         ("mysql", "SELECT COUNT(*) FROM s.`my table`"),
     ],
@@ -194,6 +194,31 @@ def test_snowflake_qualified_name_rendering():
     db = FakeDB()
     _call("snowflake", "analytics.public.Users", db)
     assert db.queries[0] == "SELECT COUNT(*) FROM analytics.public.Users"
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("my-project-123.analytics.orders", "`my-project-123`.`analytics`.`orders`"),
+        ("`my-project-123.analytics.orders`", "`my-project-123.analytics.orders`"),
+        ("proj.ds.tbl", "`proj`.`ds`.`tbl`"),
+    ],
+)
+def test_bigquery_always_backtick_quotes(name, expected):
+    assert table_sql(name, "bigquery") == expected
+    assert count_query(name, "bigquery") == f"SELECT COUNT(*) FROM {expected}"
+    sql, _ = compile_rules_to_sql(RULES, name, dialect="bigquery")
+    assert f"FROM {expected}" in sql
+
+
+def test_bigquery_still_rejects_bad_names():
+    with pytest.raises(ValueError, match="table name"):
+        table_expr("proj.ds.tbl; DROP TABLE x", "bigquery")
+
+
+@pytest.mark.parametrize("dialect", ["snowflake", "duckdb"])
+def test_other_dialects_stay_unquoted(dialect):
+    assert table_sql("my_proj.ds.tbl", dialect) == "my_proj.ds.tbl"
 
 
 def test_bigquery_backticked_name_rendering():
