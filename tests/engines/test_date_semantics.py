@@ -54,7 +54,7 @@ CASES = {
     "is_on_saturday": ("is_on_saturday", None, {1, 4, 5, 6}),
     "is_on_monday": ("is_on_monday", None, {2, 4, 5, 6, 7}),
 }
-ENGINES = ["pandas", "polars", "dask", "duckdb", "pyspark", "ray"]
+ENGINES = ["pandas", "polars", "dask", "duckdb", "ray"]
 KINDS = ["string", "naive", "utc", "date"]
 
 
@@ -192,8 +192,17 @@ def _run(engine, kind, rule, spark):
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("name", list(CASES))
-def test_date_conformance(engine, kind, name, request):
-    spark = request.getfixturevalue("spark") if engine == "pyspark" else None
+def test_date_conformance(engine, kind, name):
+    _check_conformance(engine, kind, name, None)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("name", list(CASES))
+def test_date_conformance_pyspark(kind, name, spark):
+    _check_conformance("pyspark", kind, name, spark)
+
+
+def _check_conformance(engine, kind, name, spark):
     report, bad = _run(engine, kind, _rule(name), spark)
     failing = _expected_failing(name, kind)
     (result,) = report.results
@@ -224,18 +233,26 @@ def test_wall_clock_date_of_offset_values_is_kept():
     assert validate(df, [rule]).results[0].pass_rate == 1.0
 
 
-@pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb", "dask", "pyspark", "ray"])
-@pytest.mark.parametrize(
-    "check,value",
-    [
-        ("is_date_after", "not a date"),
-        ("is_date_before", "2024-13-45"),
-        ("is_date_between", ["2024-01-01"]),
-        ("is_date_between", ["2024-01-01", "nope"]),
-    ],
-)
-def test_invalid_rule_value_is_an_error(engine, check, value, request):
-    spark = request.getfixturevalue("spark") if engine == "pyspark" else None
+BAD_RULE_VALUES = [
+    ("is_date_after", "not a date"),
+    ("is_date_before", "2024-13-45"),
+    ("is_date_between", ["2024-01-01"]),
+    ("is_date_between", ["2024-01-01", "nope"]),
+]
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("check,value", BAD_RULE_VALUES)
+def test_invalid_rule_value_is_an_error(engine, check, value):
+    _check_invalid_rule_value(engine, check, value, None)
+
+
+@pytest.mark.parametrize("check,value", BAD_RULE_VALUES)
+def test_invalid_rule_value_is_an_error_pyspark(check, value, spark):
+    _check_invalid_rule_value("pyspark", check, value, spark)
+
+
+def _check_invalid_rule_value(engine, check, value, spark):
     rule = RuleDefinition(id="r", field="d", check_type=check, value=value, threshold=1.0)
     report, _ = _run(engine, "string", rule, spark)
     (result,) = report.results
