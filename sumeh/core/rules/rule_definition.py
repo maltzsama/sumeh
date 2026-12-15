@@ -5,6 +5,8 @@ Combines original RuleDef features with metadata preservation.
 """
 
 import ast
+import hashlib
+import json
 import math
 import re
 from dataclasses import dataclass, field as dataclass_field
@@ -42,6 +44,11 @@ class RuleDefinition:
         created_at: Rule creation timestamp
         updated_at: Rule update timestamp
         metadata: Extra fields from source (PRESERVED!)
+        id: Stable rule identifier. When not given it is derived
+            deterministically from check_type, field, value, threshold,
+            tolerance and filter, so it is never empty.
+        filter: Optional SQL boolean expression restricting the rows the rule
+            is evaluated on. Only supported by SQL engines.
     """
 
     field: Union[str, List[str]]
@@ -54,6 +61,8 @@ class RuleDefinition:
     execute: bool = True
     updated_at: Optional[Any] = None
     metadata: dict[str, Any] = dataclass_field(default_factory=dict)
+    id: Optional[str] = None
+    filter: Optional[str] = None
 
     def __post_init__(self):
         """Validates rule and enriches with metadata from RuleRegistry."""
@@ -67,6 +76,9 @@ class RuleDefinition:
         if isinstance(self.tolerance, float) and math.isnan(self.tolerance):
             self.tolerance = None
 
+        self.id = self._clean_text(self.id)
+        self.filter = self._clean_text(self.filter)
+
         rule_def = RuleRegistry.get_rule(self.check_type)
         if rule_def is None:
             available = RuleRegistry.list_rules()
@@ -77,6 +89,43 @@ class RuleDefinition:
 
         self.level = rule_def.get("level", "ROW")
         self.category = rule_def.get("category", "unknown")
+
+        if self.id is None:
+            self.id = self._derive_id()
+
+    @staticmethod
+    def _clean_text(raw: Any) -> Optional[str]:
+        """Normalize an optional text column: None/empty/NaN/NULL become None."""
+        if raw is None:
+            return None
+        if isinstance(raw, float) and math.isnan(raw):
+            return None
+        text = str(raw).strip()
+        if text == "" or text.upper() in ("NULL", "NONE", "NAN"):
+            return None
+        return text
+
+    def _derive_id(self) -> str:
+        """Deterministic id: ``check_type:field:<hash prefix of the rule content>``."""
+        canonical = json.dumps(
+            {
+                "check_type": self.check_type,
+                "field": self.field,
+                "value": self.value,
+                "threshold": self.threshold,
+                "tolerance": self.tolerance,
+                "filter": self.filter,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        # Not a security use: a short content fingerprint for a stable id.
+        digest = hashlib.sha1(
+            canonical.encode("utf-8"), usedforsecurity=False
+        ).hexdigest()[:8]
+        field_str = self.field if isinstance(self.field, str) else ",".join(self.field)
+        return f"{self.check_type}:{field_str}:{digest}"
 
     def _enrich_from_manifest(self):
         """Enrich rule with category and level from manifest."""
@@ -110,6 +159,9 @@ class RuleDefinition:
             "category",
             "execute",
             "updated_at",
+            "id",
+            "rule_id",
+            "filter",
         }
 
         # Parse field (handles multiple formats)
@@ -159,6 +211,8 @@ class RuleDefinition:
             level=level,
             updated_at=updated_at,
             metadata=metadata,  # ✅ Preserved!
+            id=data.get("rule_id") or data.get("id"),
+            filter=data.get("filter"),
         )
 
     @staticmethod
@@ -330,6 +384,7 @@ class RuleDefinition:
             Dictionary with all fields + metadata
         """
         result = {
+            "id": self.id,
             "field": self.field,
             "check_type": self.check_type,
             "value": self.value,
@@ -338,6 +393,7 @@ class RuleDefinition:
             "level": self.level,
             "category": self.category,
             "execute": self.execute,
+            "filter": self.filter,
             "updated_at": (
                 self.updated_at.isoformat()
                 if isinstance(self.updated_at, datetime)

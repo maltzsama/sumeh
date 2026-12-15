@@ -53,7 +53,7 @@ class CompletenessConstraint:
         fail_count = metric.metadata.get("null_count", 0)
 
         return ValidationResult(
-            rule_id=getattr(rule, "id", ""),
+            rule_id=rule.id or "",
             level=ValidationLevel.ROW,
             category=rule.category or "completeness",
             check_type=rule.check_type,
@@ -110,7 +110,7 @@ class MultiFieldCompletenessConstraint:
         fail_count = metric.metadata.get("incomplete_count", 0)
 
         return ValidationResult(
-            rule_id=getattr(rule, "id", ""),
+            rule_id=rule.id or "",
             level=ValidationLevel.ROW,
             category=rule.category or "completeness",
             check_type=rule.check_type,
@@ -163,7 +163,7 @@ class UniquenessConstraint:
         fail_count = metric.metadata.get("duplicate_count", 0)
 
         return ValidationResult(
-            rule_id=getattr(rule, "id", ""),
+            rule_id=rule.id or "",
             level=ValidationLevel.ROW,
             category=rule.category or "uniqueness",
             check_type=rule.check_type,
@@ -220,7 +220,7 @@ class GenericConstraint:
         fail_count = metric.metadata.get("fail_count", 0)
 
         return ValidationResult(
-            rule_id=getattr(rule, "id", ""),
+            rule_id=rule.id or "",
             level=ValidationLevel.ROW,
             category=rule.category or "validation",
             check_type=rule.check_type,
@@ -296,7 +296,7 @@ class AggregationConstraint:
         metadata = dict(metric.metadata or {})
         metadata["tolerance"] = tolerance
         return ValidationResult(
-            rule_id=getattr(rule, "id", ""),
+            rule_id=rule.id or "",
             level=ValidationLevel.TABLE,
             category=rule.category or "aggregation",
             check_type=rule.check_type,

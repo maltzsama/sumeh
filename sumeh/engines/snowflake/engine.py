@@ -98,7 +98,9 @@ def validate(
     try:
         # Get total rows
         try:
-            cursor = connection.cursor() if hasattr(connection, "cursor") else connection
+            cursor = (
+                connection.cursor() if hasattr(connection, "cursor") else connection
+            )
             cursor.execute(f"SELECT COUNT(*) FROM {table_name}")
             total_rows = cursor.fetchone()[0]
         except Exception as e:
@@ -111,7 +113,7 @@ def validate(
             )
 
         # Rules with execute=False are never compiled or executed
-        runnable, skipped = split_skipped(rules)
+        runnable, skipped = split_skipped(rules, supports_filter=True)
 
         def execute_row(sql: str):
             cursor.execute(sql)

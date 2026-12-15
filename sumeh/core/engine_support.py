@@ -17,6 +17,7 @@ from sumeh.core.models.validation import (
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 SKIPPED_MESSAGE = "Skipped: execute=False"
+FILTER_UNSUPPORTED_MESSAGE = "per-rule filter is only supported by SQL engines"
 
 
 def _level_of(rule: RuleDefinition) -> ValidationLevel:
@@ -32,7 +33,7 @@ def build_result(
 ) -> ValidationResult:
     """Build a result without metrics (SKIPPED / ERROR) for ``rule``."""
     return ValidationResult(
-        rule_id=getattr(rule, "id", "") or "",
+        rule_id=rule.id or "",
         level=level or _level_of(rule),
         category=rule.category or "unknown",
         check_type=rule.check_type,
@@ -56,20 +57,27 @@ def build_error_result(
 
 def split_skipped(
     rules: Sequence[RuleDefinition],
+    supports_filter: bool = False,
 ) -> Tuple[List[RuleDefinition], List[Tuple[int, ValidationResult]]]:
     """
-    Split rules into runnable rules and pre-built SKIPPED results.
+    Split rules into runnable rules and pre-built results.
+
+    Rules with ``execute=False`` become SKIPPED. Unless the engine
+    ``supports_filter`` (SQL engines), a rule carrying a per-rule ``filter``
+    becomes an ERROR instead of silently ignoring the filter.
 
     Returns:
-        (runnable_rules, [(original_index, skipped_result), ...])
+        (runnable_rules, [(original_index, prebuilt_result), ...])
     """
     runnable: List[RuleDefinition] = []
     prebuilt: List[Tuple[int, ValidationResult]] = []
     for idx, rule in enumerate(rules):
-        if getattr(rule, "execute", True):
-            runnable.append(rule)
-        else:
+        if not getattr(rule, "execute", True):
             prebuilt.append((idx, build_skipped_result(rule)))
+        elif not supports_filter and getattr(rule, "filter", None):
+            prebuilt.append((idx, build_error_result(rule, FILTER_UNSUPPORTED_MESSAGE)))
+        else:
+            runnable.append(rule)
     return runnable, prebuilt
 
 

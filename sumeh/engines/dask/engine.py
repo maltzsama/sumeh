@@ -72,7 +72,7 @@ def validate(
     lazy_slots: List[int] = []
 
     for i, rule in enumerate(runnable):
-        r_id = getattr(rule, "id", f"{rule.check_type}:{rule.field}")
+        r_id = rule.id
         analyzer = get_analyzer(rule.check_type)
 
         if not analyzer:

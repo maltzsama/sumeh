@@ -146,7 +146,7 @@ def _validate_row_level(
             # Error handling simples
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     check_type=rule.check_type,
                     field=str(rule.field),
@@ -168,7 +168,7 @@ def _validate_table_level(
         if skip_reason:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -191,7 +191,7 @@ def _validate_table_level(
         except KeyError as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
@@ -204,7 +204,7 @@ def _validate_table_level(
         except Exception as e:
             results.append(
                 ValidationResult(
-                    rule_id=getattr(rule, "id", ""),
+                    rule_id=rule.id or "",
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,

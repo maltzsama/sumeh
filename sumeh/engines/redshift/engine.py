@@ -107,7 +107,7 @@ def validate(
             )
 
         # Rules with execute=False are never compiled or executed
-        runnable, skipped = split_skipped(rules)
+        runnable, skipped = split_skipped(rules, supports_filter=True)
 
         def execute_row(sql: str):
             cursor.execute(sql)
