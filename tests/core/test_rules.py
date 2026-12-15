@@ -345,3 +345,39 @@ class TestRuleDefinitionMethods:
         r = repr(rule)
         assert "email" in r
         assert "is_complete" in r
+
+
+class TestRuleDefinitionTolerance:
+
+    def test_default_is_none(self):
+        assert RuleDefinition(field="x", check_type="has_mean", value=1).tolerance is None
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [(0.1, 0.1), ("0.25", 0.25), ("", None), (None, None), (0, 0.0)],
+    )
+    def test_from_dict_parses(self, raw, expected):
+        rule = RuleDefinition.from_dict(
+            {"field": "x", "check_type": "has_mean", "value": 1, "tolerance": raw}
+        )
+        assert rule.tolerance == expected
+        assert "tolerance" not in rule.metadata
+
+    @pytest.mark.parametrize("raw", ["abc", -0.1, True])
+    def test_from_dict_invalid_raises(self, raw):
+        with pytest.raises(ValueError, match="tolerance"):
+            RuleDefinition.from_dict(
+                {"field": "x", "check_type": "has_mean", "value": 1, "tolerance": raw}
+            )
+
+    def test_to_dict_round_trip(self):
+        rule = RuleDefinition(field="x", check_type="has_mean", value=1, tolerance=0.2)
+        data = rule.to_dict()
+        assert data["tolerance"] == 0.2
+        assert RuleDefinition.from_dict(data).tolerance == 0.2
+
+    def test_nan_tolerance_means_unset(self):
+        rule = RuleDefinition(
+            field="x", check_type="has_mean", value=1, tolerance=float("nan")
+        )
+        assert rule.tolerance is None

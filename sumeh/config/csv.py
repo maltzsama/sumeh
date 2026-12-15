@@ -16,7 +16,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
     Load validation rules from CSV file.
 
     CSV Format:
-        field,check_type,value,threshold,level,category,execute
+        field,check_type,value,threshold,tolerance,level,category,execute
         email,is_complete,,1.0,ROW,completeness
         age,is_positive,,,ROW,comparison
         age,is_between,"[0,120]",,ROW,comparison
@@ -63,6 +63,9 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
             except Exception:
                 threshold = 1.0
 
+            # Parse tolerance (optional column; invalid raises ValueError)
+            tolerance = RuleDefinition._parse_tolerance(row.get("tolerance"))
+
             # Parse execute (absent or empty means True)
             execute_raw = (row.get("execute") or "").strip()
             execute = (
@@ -77,6 +80,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
                 check_type=row["check_type"],
                 value=value,
                 threshold=threshold,
+                tolerance=tolerance,
                 level=row.get("level", "ROW"),
                 category=row.get("category", "unknown"),
                 execute=execute,
@@ -105,6 +109,7 @@ def save_rules_csv(rules: List[RuleDefinition], filepath: Union[str, Path]):
                 "check_type",
                 "value",
                 "threshold",
+                "tolerance",
                 "level",
                 "category",
             ],
@@ -128,6 +133,7 @@ def save_rules_csv(rules: List[RuleDefinition], filepath: Union[str, Path]):
                     "check_type": rule.check_type,
                     "value": value,
                     "threshold": rule.threshold,
+                    "tolerance": "" if rule.tolerance is None else rule.tolerance,
                     "level": rule.level,
                     "category": rule.category or "unknown",
                 }
