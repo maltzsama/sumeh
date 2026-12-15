@@ -1,12 +1,12 @@
 # Engines Overview
 
-Sumeh v2.0 supports **14 execution engines** across three tiers, enabling data quality validation at any scale—from local CSVs to unbounded streams and distributed Big Data workloads.
+Sumeh supports **13 execution engines** across three tiers (plus `sql_core`, the shared SQL compiler that also generates SQL without executing it), enabling data quality validation at any scale—from local CSVs to unbounded streams and distributed Big Data workloads.
 
 ---
 
 ## What are Engines?
 
-Engines are adapters that allow Sumeh to work with different DataFrame and SQL implementations. Each engine provides the exact same validation API (`validate`, `extract_schema`, `validate_schema`) but is optimized for different use cases and scales.
+Engines are adapters that allow Sumeh to work with different DataFrame and SQL implementations. Each engine exposes a `validate()` function that returns the same `ValidationReport`, and is optimized for different use cases and scales. The arguments differ with where the data lives: see [Engine signatures](#engine-signatures).
 
 In v2.0, Sumeh uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
 
@@ -36,7 +36,21 @@ report = pandas.validate(df, rules)
 | **PySpark** | Batch | Big data, Spark clusters | Huge | Parallel | Distributed |
 | **DuckDB** | SQL | Analytical queries, OLAP | Medium-Large | Very Fast | Low |
 | **BigQuery** | SQL | Cloud data warehouse | Huge | Serverless | Cloud |
-| *(+8 Others)* | Various | Snowflake, Flink, Ray, etc. | Varies | Varies | Varies |
+| *(+7 Others)* | Various | Snowflake, Redshift, Athena, Trino, Doris, Flink, Ray | Varies | Varies | Varies |
+
+### Engine signatures
+
+| Engine | Call |
+| --- | --- |
+| Pandas, Polars, PySpark, Dask | `validate(df, rules)` |
+| Ray Data | `validate(ds, rules)` |
+| PyFlink | `validate(table_env, rules, table_name)` |
+| DuckDB | `validate(df, rules, connection=None, table_name="dataset", bifurcate=False)` |
+| BigQuery | `validate(table_id, rules, client=None, project_id=None, location=None)` |
+| Snowflake, Redshift, Trino, Doris | `validate(table_name, rules, connection)` |
+| Athena | `validate(table_name, rules, client, s3_output_location, database="default")` |
+
+`report.split()` is available on Pandas, Polars, PySpark and DuckDB (`bifurcate=True`). Dask returns the metrics but no validated DataFrame. The semantics shared by every engine are in [Rules & Definitions](../core/rules.md#semantics).
 
 ---
 
@@ -123,6 +137,7 @@ report = sumeh_dask.validate(df, rules)
 * Complex distributed processing
 * Databricks, EMR, or Dataproc
 
+<!-- skip-test: needs a Spark session with Java; covered by tests/engines/test_pyspark.py -->
 ```python
 from pyspark.sql import SparkSession
 from sumeh import pyspark as sumeh_pyspark
@@ -130,8 +145,9 @@ from sumeh import pyspark as sumeh_pyspark
 spark = SparkSession.builder.getOrCreate()
 df = spark.read.csv("data.csv", header=True)
 
-# Fully lazy evaluation via fail_condition columns
-report = sumeh_pyspark.validate(spark, df, rules)
+# The good/bad split is built from lazy fail_condition columns
+report = sumeh_pyspark.validate(df, rules)
+good_df, bad_df = report.split()
 
 ```
 
@@ -155,9 +171,11 @@ import duckdb
 from sumeh import duckdb as sumeh_duckdb
 
 conn = duckdb.connect()
-report = sumeh_duckdb.validate(con=conn, df="data.parquet", rules=rules)
+report = sumeh_duckdb.validate("data.csv", rules, connection=conn)
 
 ```
+
+`df` can be a DataFrame, a file path (Parquet, CSV, JSON), a relation or a table name registered on the connection. Pass `bifurcate=True` to enable `report.split()`.
 
 **Pros:** Extremely fast for analytics, SQL support, columnar
 
@@ -174,13 +192,14 @@ report = sumeh_duckdb.validate(con=conn, df="data.parquet", rules=rules)
 * Petabyte-scale datasets
 * Google Cloud Platform
 
+<!-- skip-test: needs BigQuery credentials -->
 ```python
 from google.cloud import bigquery
 from sumeh import bigquery as sumeh_bq
 
 client = bigquery.Client()
 # Pushes the AST-compiled validation SQL directly to BigQuery
-report = sumeh_bq.validate(client=client, table="project.dataset.table", rules=rules)
+report = sumeh_bq.validate("project.dataset.table", rules, client=client)
 
 ```
 
@@ -205,7 +224,7 @@ sumeh validate data.csv rules.csv --engine polars
 sumeh validate data.csv rules.csv --engine dask
 
 # Use DuckDB for SQL-speed processing
-sumeh validate data.parquet rules.csv --engine duckdb
+sumeh validate data.csv rules.csv --engine duckdb
 
 ```
 
@@ -225,17 +244,17 @@ sumeh validate data.parquet rules.csv --engine duckdb
 
 ### 2. Use Lazy Evaluation & Bifurcation
 
-All modern Batch engines in Sumeh v2.0 support single-pass bifurcation (`report.split()`). Take advantage of lazy execution where available:
+Pandas, Polars, PySpark and DuckDB support bifurcation (`report.split()`). Take advantage of lazy execution where available:
 
 ```python
 # Polars (Lazy)
-df = pl.scan_csv("*.csv")  
+df = pl.scan_csv("data/*.csv")  
 df = df.filter(pl.col("age") > 18) 
 report = sumeh_polars.validate(df, rules)  # Triggers execution
 good_df, bad_df = report.split()
 
-# Dask (Lazy)
-df = dd.read_csv("*.csv")  
+# Dask (Lazy): validation only, no report.split()
+df = dd.read_csv("data/*.csv")  
 df = df[df.age > 18]  
 report = sumeh_dask.validate(df, rules)  # Triggers execution
 
@@ -340,7 +359,7 @@ report = sumeh_pl.validate(df, rules)
 # Before (Pandas)
 import pandas as pd
 from sumeh import pandas as sumeh_pd
-df = pd.read_parquet("data.parquet")
+df = pd.read_csv("data.csv")
 report = sumeh_pd.validate(df, rules)
 
 # After (DuckDB) - No need to load the DataFrame into Python memory!
@@ -348,6 +367,6 @@ import duckdb
 from sumeh import duckdb as sumeh_duckdb
 
 conn = duckdb.connect()
-report = sumeh_duckdb.validate(con=conn, df="data.parquet", rules=rules)
+report = sumeh_duckdb.validate("data.csv", rules, connection=conn)
 
 ```

@@ -12,7 +12,7 @@
 
 
 
-*One API. Fifty-plus rules. Fourteen engines. Zero compromise.*
+*One API. Fifty-plus rules. Thirteen engines. Zero compromise.*
 
 [Documentation](https://maltzsama.github.io/sumeh/) · [PyPI](https://pypi.org/project/sumeh/) · [Changelog](CHANGELOG.md)
 
@@ -31,13 +31,13 @@ Sumeh's position is different: it is a **library**, not a platform. It does one 
 | | **Sumeh** | Great Expectations | Soda Core | pandera | cuallee |
 | --- | :---: | :---: | :---: | :---: | :---: |
 | Unified API across engines | ✅ | ❌ | ❌ | ❌ | ✅ |
-| Engines | 14 | ~8 | ~6 | 2 | ~7 |
+| Engines | 13 | ~8 | ~6 | 2 | ~7 |
 | SQL AST generation (no string concat) | ✅ | ❌ | ❌ | N/A | ❌ |
 | Row-level bifurcation | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Open SQL mode (generate without executing) | ✅ | ❌ | ❌ | N/A | ❌ |
 | Data profiler built-in | ✅ | ✅ | ✅ | ❌ | ❌ |
 | OpenMetadata export (no SDK) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| PySpark without `.collect()` | ✅ | ❌ | ❌ | N/A | ❌ |
+| PySpark row-level bifurcation without `.collect()` | ✅ | ❌ | ❌ | N/A | ❌ |
 | Zero mandatory config files | ✅ | ❌ | ✅ | ✅ | ✅ |
 | `pip install sumeh` and go | ✅ | ❌ | ✅ | ✅ | ✅ |
 
@@ -52,29 +52,56 @@ Data quality validation is a solved problem — until you have to run the same c
 Sumeh provides a single, consistent interface that compiles to whatever engine is underneath. You define rules once. You run them everywhere.
 
 ```python
-from sumeh import pandas, polars, duckdb, bigquery
+import duckdb as duckdb_lib
+import pandas as pd
+import polars as pl
+
+from sumeh import duckdb, pandas, polars
 from sumeh.core.rules.rule_definition import RuleDefinition
 
+df = pd.DataFrame({
+    "user_id": [1, 2, 3, 4],
+    "email": ["a@x.com", "b@x.com", None, "not-an-email"],
+    "age": [25, 40, 17, 130],
+    "status": ["active", "inactive", "pending", "banned"],
+    "revenue": [48_000.0, 52_000.0, 50_000.0, 49_000.0],
+})
+
 rules = [
-  RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0),
-  RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
-  RuleDefinition(field="email", check_type="has_pattern", value=r"^[\w.-]+@[\w.-]+\.[a-zA-Z]{2,}$"),
-  RuleDefinition(field="age", check_type="is_between", min_value=18, max_value=120),
-  RuleDefinition(field="status", check_type="is_contained_in", allowed_values=["active", "inactive", "pending"]),
-  RuleDefinition(field="revenue", check_type="has_mean", value=50_000.0, threshold=0.1),
+    RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0),
+    RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
+    RuleDefinition(field="email", check_type="has_pattern", value=r"^[\w.-]+@[\w.-]+\.[a-zA-Z]{2,}$"),
+    RuleDefinition(field="age", check_type="is_between", value=[18, 120]),
+    RuleDefinition(field="status", check_type="is_contained_in", value=["active", "inactive", "pending"]),
+    RuleDefinition(field="revenue", check_type="has_mean", value=50_000.0, tolerance=0.1),
 ]
 
-# These are interchangeable — same rules, same report, different engine underneath
+# Same rules, same report type, different engine underneath
 report = pandas.validate(df, rules)
-report = polars.validate(df, rules)
-report = duckdb.validate(con=con, df="orders", rules=rules)
-report = bigquery.validate(client=bq_client, table="project.dataset.orders", rules=rules)
+report = polars.validate(pl.from_pandas(df), rules)
 
-print(f"Pass rate: {report.pass_rate:.2%}")  # 83.33%
-print(f"Failed:    {len(report.failed)} / {report.total_rules} rules")
+con = duckdb_lib.connect()
+con.register("orders", df)
+report = duckdb.validate("orders", rules, connection=con)
 
-good_df, bad_df = report.split()  # bifurcate clean and quarantine data
+print(f"Pass rate: {report.pass_rate:.2%}")  # 33.33%: 2 of 6 rules pass on this sample
+print(f"Failed:    {len(report.failed)} / {len(report.results)} rules")
+
+good_df, bad_df = pandas.validate(df, rules).split()  # clean rows and quarantined rows
 ```
+
+Warehouse engines take a table reference and a client or connection instead of a DataFrame:
+
+<!-- skip-test: needs BigQuery credentials -->
+```python
+from google.cloud import bigquery as bq
+from sumeh import bigquery
+
+client = bq.Client(project="my-project")
+report = bigquery.validate("my-project.my_dataset.orders", rules, client=client)
+```
+
+Field semantics are in [Defining Rules](#defining-rules); the report (`pass_rate`, `ok`, `skipped`, `error_message`) is described in [The ValidationReport](#the-validationreport).
 
 ---
 
@@ -87,9 +114,9 @@ v2.0 is a complete rewrite. The architecture is different, the API is different,
 | **API style** | `validate.pandas(df, rules)` | `from sumeh import pandas; pandas.validate(df, rules)` |
 | **Return type** | `(df_errors, violations, table_summary)` tuple | `ValidationReport` object |
 | **Rule class** | `RuleDef` | `RuleDefinition` |
-| **Engines** | 6 | 14 |
-| **SQL generation** | String concatenation | SQLGlot AST — zero injection risk |
-| **PySpark bifurcation** | `.collect()` on driver | `fail_condition` Column expressions — never collects |
+| **Engines** | 6 | 13 |
+| **SQL generation** | String concatenation | SQLGlot AST, no string concatenation |
+| **PySpark bifurcation** | `.collect()` on driver | `fail_condition` Column expressions — row flagging never collects ids |
 | **cuallee dependency** | Required | Removed |
 | **Open SQL mode** | ❌ | ✅ Generate SQL without executing |
 | **Profiler** | ❌ | ✅ Column-level statistics |
@@ -139,14 +166,14 @@ v2.0 is a complete rewrite. The architecture is different, the API is different,
   - [Migrating from v1.x](#migrating-from-v1x)
     - [Import pattern](#import-pattern)
     - [Rule class](#rule-class)
-- [Loading Rules from Databases](#loading-rules-from-databases)
-  - [PostgreSQL / MySQL (via Pandas \& SQLAlchemy)](#postgresql--mysql-via-pandas--sqlalchemy)
-  - [BigQuery (via Google Cloud Client)](#bigquery-via-google-cloud-client)
-  - [DuckDB (Native)](#duckdb-native)
-  - [Passing Rules to the Engine](#passing-rules-to-the-engine)
-    - [Rules table DDL](#rules-table-ddl)
     - [Working with results](#working-with-results)
     - [cuallee](#cuallee)
+  - [Loading Rules from Databases](#loading-rules-from-databases)
+    - [PostgreSQL / MySQL (via Pandas \& SQLAlchemy)](#postgresql--mysql-via-pandas--sqlalchemy)
+    - [BigQuery (via Google Cloud Client)](#bigquery-via-google-cloud-client)
+    - [DuckDB (Native)](#duckdb-native)
+    - [Passing Rules to the Engine](#passing-rules-to-the-engine)
+    - [Rules table DDL](#rules-table-ddl)
   - [Contributing](#contributing)
   - [License](#license)
 
@@ -188,18 +215,19 @@ pip install sumeh[polars,duckdb,bigquery]
 ## Quickstart
 
 ```python
+import pandas as pd
+
 from sumeh import pandas as sumeh_pandas
 from sumeh.core.rules.rule_definition import RuleDefinition
-import pandas as pd
 
 df = pd.read_csv("customers.csv")
 
 rules = [
-  RuleDefinition(field="customer_id", check_type="is_unique", threshold=1.0),
-  RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
-  RuleDefinition(field="age", check_type="is_positive", threshold=0.99),
-  RuleDefinition(field="country", check_type="is_contained_in", allowed_values=["BR", "US", "DE", "FR"]),
-  RuleDefinition(field="revenue", check_type="has_mean", value=3_500.0, threshold=0.15),
+    RuleDefinition(field="customer_id", check_type="is_unique", threshold=1.0),
+    RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
+    RuleDefinition(field="age", check_type="is_positive", threshold=0.99),
+    RuleDefinition(field="country", check_type="is_contained_in", value=["BR", "US", "DE", "FR"]),
+    RuleDefinition(field="revenue", check_type="has_mean", value=3_500.0, tolerance=0.15),
 ]
 
 report = sumeh_pandas.validate(df, rules)
@@ -207,21 +235,21 @@ report = sumeh_pandas.validate(df, rules)
 # Summary
 print(f"Pass rate: {report.pass_rate:.2%}")
 for r in report.failed:
-  print(f"  ✗ [{r.check_type}] {r.field} — {r.message}")
+    print(f"  x [{r.check_type}] {r.field}: {r.message}")
 
 # Annotated DataFrame (_dq_errors column added per row)
 annotated = report.df
 
 # Split into clean and quarantine
 good_df, bad_df = report.split()
-bad_df.to_parquet("quarantine/customers.parquet")
+bad_df.to_csv("quarantine_customers.csv", index=False)
 ```
 
 ---
 
 ## Engines
 
-Sumeh supports **fourteen engines** across three tiers. Every engine exposes the same `validate()` function and returns the same `ValidationReport`.
+Sumeh ships **thirteen engines** across three tiers, plus `sql_core`, the generic SQL compiler they share. Every engine exposes a `validate()` function that returns the same `ValidationReport`; what differs is the first arguments (a DataFrame, a table name plus a connection, ...), listed in the tables below.
 
 ### Batch DataFrame Engines
 
@@ -229,8 +257,8 @@ Sumeh supports **fourteen engines** across three tiers. Every engine exposes the
 |--------|--------|:-----------:|-------|
 | **Pandas** | `from sumeh import pandas` | ✅ | Boolean mask bifurcation |
 | **Polars** | `from sumeh import polars` | ✅ | Rust-powered; `list.len()` bifurcation |
-| **PySpark** | `from sumeh import pyspark` | ✅ | `fail_condition` Column expressions — no `.collect()` |
-| **Dask** | `from sumeh import dask` | ✅ | Out-of-core parallel computing |
+| **PySpark** | `from sumeh import pyspark` | ✅ | `fail_condition` Column expressions; row flagging never collects ids |
+| **Dask** | `from sumeh import dask` | — | Out-of-core parallel computing; validation only, no `.split()` |
 
 ### SQL Engines
 
@@ -238,14 +266,14 @@ All SQL engines share the `sql_core` compiler. Queries are built as SQLGlot AST 
 
 | Engine | Import | Bifurcation | Notes |
 |--------|--------|:-----------:|-------|
-| **DuckDB** | `from sumeh import duckdb` | ✅ | Embedded; in-process SQL bifurcation |
+| **DuckDB** | `from sumeh import duckdb` | ✅ | Embedded; in-process SQL bifurcation with `bifurcate=True` |
 | **BigQuery** | `from sumeh import bigquery` | — | Pushes compiled SQL to BQ |
 | **Snowflake** | `from sumeh import snowflake` | — | Aggregation mode |
 | **Redshift** | `from sumeh import redshift` | — | Aggregation mode |
 | **Athena** | `from sumeh import athena` | — | Serverless S3 queries |
 | **Trino** | `from sumeh import trino` | — | Distributed SQL federation |
 | **Apache Doris** | `from sumeh import doris` | — | Real-time OLAP |
-| **Generic SQL** | `from sumeh import sql_core` | — | Query generation without execution |
+| **Generic SQL** | `from sumeh import sql_core` | — | Shared compiler; query generation without execution (not counted as an engine) |
 
 ### Streaming & ML Engines
 
@@ -256,13 +284,38 @@ All SQL engines share the `sql_core` compiler. Queries are built as SQLGlot AST 
 
 > **Streaming note:** Table-level aggregation rules (`has_mean`, `has_cardinality`, etc.) require a full dataset. They are not compatible with unbounded streaming sources.
 
+Each engine has its own `validate()` signature, because the data lives in different places:
+
+| Engine | Call |
+|--------|------|
+| Pandas, Polars, PySpark, Dask | `validate(df, rules)` |
+| Ray Data | `validate(ds, rules)` with a `ray.data.Dataset` |
+| PyFlink | `validate(table_env, rules, table_name)` with a `StreamTableEnvironment`; you handle execution and sinks |
+| DuckDB | `validate(df, rules, connection=None, table_name="dataset", bifurcate=False)`; `df` is a DataFrame, a file path, a relation or a table name registered on `connection` |
+| BigQuery | `validate(table_id, rules, client=None, project_id=None, location=None)` |
+| Snowflake, Redshift, Trino, Doris | `validate(table_name, rules, connection)` with a DB-API connection |
+| Athena | `validate(table_name, rules, client, s3_output_location, database="default")` with a boto3 Athena client |
+
+<!-- skip-test: needs warehouse credentials and clusters -->
+```python
+from sumeh import athena, bigquery, doris, pyflink, ray, redshift, snowflake, trino
+
+bigquery.validate("project.dataset.orders", rules, client=bq_client)
+snowflake.validate("analytics.public.orders", rules, connection=sf_conn)
+redshift.validate("public.orders", rules, connection=rs_conn)
+trino.validate("hive.default.orders", rules, connection=trino_conn)
+doris.validate("db.orders", rules, connection=doris_conn)
+athena.validate("orders", rules, client=athena_client, s3_output_location="s3://bucket/athena/", database="analytics")
+ray.validate(ray_dataset, rules)
+pyflink.validate(table_env, rules, table_name="events")
+```
+
 ---
 
 ## Validation Rules
 
 Sumeh ships **54 rules** across 9 categories. The single source of truth is
-`sumeh/core/rules/manifest.json`; the tables below are generated from it via
-`scripts/generate_rule_docs.py`.
+`sumeh/core/rules/manifest.json`; the tables below mirror it.
 
 **Engine coverage:**
 
@@ -357,7 +410,7 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 
 ### Aggregations *(Table-level)*
 
-> These check a single metric across the full column. A rule passes when the measured value is within `threshold` percent of `value`. **Not compatible with unbounded streaming sources** (PyFlink, Ray Data).
+> These check a single metric across the full column. A rule passes when the measured value equals `value` exactly, or is within `tolerance` of it when `tolerance` is set (relative, so `0.1` means ±10%; absolute when `value` is `0`). `threshold` on a table-level rule is deprecated and only kept as a fallback for `tolerance`. **Not compatible with unbounded streaming sources** (PyFlink, Ray Data).
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
@@ -380,17 +433,16 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 
 ## Defining Rules
 
-Rules are `RuleDefinition` dataclasses.
+Rules are `RuleDefinition` dataclasses (`from sumeh.core.rules.rule_definition import RuleDefinition`).
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `field` | `str \| list[str]` | Column(s) to validate. Use a list for multi-column rules. |
 | `check_type` | `str` | Rule identifier from the manifest |
-| `threshold` | `float` | For row-level rules: minimum pass rate (0.0–1.0). For aggregations: maximum allowed relative deviation from `value`. Default `1.0`. |
-| `value` | `Any` | Expected value for aggregation and pattern rules |
-| `min_value` / `max_value` | `Any` | Bounds for `is_between` and range rules |
-| `allowed_values` | `list` | Allowed set for membership rules |
-| `execute` | `bool` | `False` to skip without removing the rule |
+| `value` | `Any` | The rule parameter: expected value for aggregations, regex for `has_pattern`, `[min, max]` for `is_between` and `is_date_between`, the list of values for `is_contained_in` / `not_contained_in`, a SQL condition for `satisfies` |
+| `threshold` | `float` | Row-level rules only: minimum pass rate (0.0–1.0). Default `1.0`. |
+| `tolerance` | `float \| None` | Table-level rules only: allowed deviation from `value`, relative (`0.1` = ±10%) or absolute when the expected value is `0`. `None` (default) means an exact match. Using `threshold` for this is deprecated. |
+| `execute` | `bool` | `False` skips the rule without removing it; it is reported with status `SKIPPED` |
 | `id` | `str` | Stable rule identifier shown as `rule_id` in results and `_dq_errors`. Derived from the rule content when omitted, so it is never empty. CSV/dict sources may use an `id` or `rule_id` column. |
 | `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter. |
 
@@ -403,38 +455,44 @@ RuleDefinition(field=["name", "dob"], check_type="are_complete", threshold=0.95)
 RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0)
 RuleDefinition(field=["id", "date"], check_type="are_unique", threshold=1.0)
 RuleDefinition(field="age", check_type="is_positive", threshold=0.99)
-RuleDefinition(field="score", check_type="is_between", min_value=0, max_value=100)
-RuleDefinition(field="status", check_type="is_contained_in", allowed_values=["A", "B", "C"])
+RuleDefinition(field="score", check_type="is_between", value=[0, 100])
+RuleDefinition(field="status", check_type="is_contained_in", value=["A", "B", "C"])
 RuleDefinition(field="email", check_type="has_pattern", value=r"^[\w.-]+@[\w.-]+\.[a-zA-Z]{2,}$")
 RuleDefinition(field="created_at", check_type="is_past_date", threshold=1.0)
 RuleDefinition(field="*", check_type="satisfies", value="age >= 18 AND status != 'banned'")
 
-# Table-level: threshold = allowed relative deviation from expected value
-# threshold=0.1 → actual metric must be within ±10% of value
-RuleDefinition(field="age", check_type="has_mean", value=35.0, threshold=0.10)
-RuleDefinition(field="salary", check_type="has_min", value=1_000.0, threshold=0.05)
-RuleDefinition(field="category", check_type="has_cardinality", value=5, threshold=0.0)
+# Table-level: exact unless tolerance is set
+RuleDefinition(field="age", check_type="has_mean", value=35.0, tolerance=0.10)  # within ±10% of 35
+RuleDefinition(field="salary", check_type="has_min", value=1_000.0, tolerance=0.05)
+RuleDefinition(field="category", check_type="has_cardinality", value=5)  # exactly 5 distinct values
+
+# Optional: a stable id, and a filter (SQL engines only)
+RuleDefinition(field="email", check_type="is_complete", id="br_email_complete", filter="country = 'BR'")
 ```
+
+The behaviour every engine shares (NULL handling in value rules, regex search semantics, uniqueness, date rules and the "today" clock) is specified in [Rules & Definitions: Semantics](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
 
 ### Loading from CSV
 
 ```csv
-field,check_type,threshold,value,execute
-customer_id,is_unique,1.0,,true
-email,is_complete,1.0,,true
-email,has_pattern,1.0,"^[\w\.-]+@[\w\.-]+\.[a-zA-Z]{2,}$",true
-age,is_between,1.0,"[18, 120]",true
-status,is_contained_in,1.0,"['active','inactive','pending']",true
-"[first_name,last_name]",are_complete,0.95,,true
-salary,has_mean,0.1,50000,true
+field,check_type,value,threshold,tolerance,execute,id,filter
+customer_id,is_unique,,1.0,,true,,
+email,is_complete,,1.0,,true,,
+email,has_pattern,"^[\w\.-]+@[\w\.-]+\.[a-zA-Z]{2,}$",1.0,,true,,
+age,is_between,"[18, 120]",1.0,,true,,
+status,is_contained_in,"[""active"", ""inactive"", ""pending""]",1.0,,true,,
+"[first_name,last_name]",are_complete,,0.95,,true,,
+salary,has_mean,50000,,0.1,true,mean_salary,
+country,is_complete,,1.0,,false,,
 ```
 
 ```python
 from sumeh.config.csv import load_rules_csv
+
 rules = load_rules_csv("rules.csv")
 ```
 
-Values are automatically parsed to the correct Python type (int, float, list, regex, date range). Multi-column fields use the `"[col1,col2]"` notation.
+Values are parsed to the right Python type (number, JSON list, date). Lists must be valid JSON, so strings inside them use double quotes (escaped as `""` in CSV). Multi-column fields use the `"[col1,col2]"` notation. `tolerance`, `id` (or `rule_id`) and `filter` are optional columns.
 
 ---
 
@@ -443,73 +501,125 @@ Values are automatically parsed to the correct Python type (int, float, list, re
 Every `validate()` call returns a `ValidationReport`. This is the core object of v2.0.
 
 ```python
+import pandas as pd
+
+from sumeh import pandas
+from sumeh.core.models.validation import ValidationStatus
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+df = pd.DataFrame({"email": ["a@x.com", None, "c@x.com"], "age": [30, -1, 41]})
+rules = [
+    RuleDefinition(field="email", check_type="is_complete", threshold=0.99),
+    RuleDefinition(field="age", check_type="is_positive", threshold=0.99),
+    RuleDefinition(field="age", check_type="has_min", value=0, execute=False),  # skipped
+]
+
 report = pandas.validate(df, rules)
 
 # Aggregate metrics
-report.pass_rate           # float — fraction of rules that passed
-report.total_rules         # int
+report.ok                  # bool: True when nothing failed or errored and the run did not crash
+report.pass_rate           # float: fraction of executed rules that passed (skipped rules excluded)
+report.error_message       # str | None: set when the whole run failed (e.g. the query could not run)
 report.passed              # list[ValidationResult]
 report.failed              # list[ValidationResult]
+report.errors              # list[ValidationResult]: rules that could not be evaluated
+report.skipped             # list[ValidationResult]: rules with execute=False
+len(report.results)        # number of rules, including skipped ones
 
 # Per-rule results
 for result in report.results:
+    result.rule_id         # "is_complete:email:1a2b3c4d" (or your own `id`)
     result.check_type      # "is_complete"
     result.field           # "email"
-    result.status          # ValidationStatus.PASS | FAIL
-    result.pass_rate       # 0.973 — 97.3% of rows passed
+    result.status          # ValidationStatus.PASS | FAIL | ERROR | SKIPPED
+    result.pass_rate       # 0.667: share of rows that passed (row-level rules)
     result.actual_value    # measured metric
     result.expected_value  # expected metric
-    result.message         # "27 null values found in 1000 rows"
+    result.message         # "1 null value(s) found"
+
+assert [r.status for r in report.skipped] == [ValidationStatus.SKIPPED]
 
 # Annotated DataFrame: adds _dq_errors column to each row
 annotated_df = report.df
 
+# JSON-friendly summary
+summary = report.summary()
 ```
+
+A rule that cannot be evaluated is reported as `ERROR` and never as `SKIPPED`; `SKIPPED` only means `execute=False`. On the SQL engines (DuckDB, BigQuery, Snowflake, Redshift, Athena, Trino, Doris) a failing rule is isolated: all rules run in one query, and if that query fails each rule is retried on its own, so only the rules that actually break become `ERROR`.
 
 ---
 
 ## Bifurcation
 
-Bifurcation splits the validated dataset into **clean rows** and **quarantine rows** in a single pass. No double scanning, no extra joins.
+Bifurcation splits the validated dataset into **clean rows** and **quarantine rows** in a single pass. No double scanning, no extra joins. It is available on Pandas, Polars, PySpark and DuckDB (`bifurcate=True`).
 
 ```python
+import pandas as pd
+
+from sumeh import pandas
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+df = pd.DataFrame({"user_id": [1, 2, 2], "age": [30, 25, -1]})
+rules = [
+    RuleDefinition(field="user_id", check_type="is_unique"),
+    RuleDefinition(field="age", check_type="is_positive"),
+]
+
 report = pandas.validate(df, rules)
 good_df, bad_df = report.split()
 
-# good_df — original columns, _dq_errors removed
-# bad_df  — original columns + _dq_errors (one entry per failed rule, with
-#           rule_id, check_type, field, category, expected, actual, message, timestamp)
+# good_df: original columns, _dq_errors removed
+# bad_df:  original columns + _dq_errors (one entry per failed rule, with
+#          rule_id, check_type, field, category, expected, actual, message, timestamp)
 
-bad_df.to_parquet("quarantine/2024-06-01.parquet")
+bad_df.to_csv("quarantine.csv", index=False)
 ```
 
-The same pattern works across all bifurcation-capable engines:
+The same pattern works on the other bifurcation-capable engines:
 
 ```python
-# Polars
-good_df, bad_df = polars.validate(df, rules).split()
-# → pl.DataFrame, pl.DataFrame
+import duckdb as duckdb_lib
+import pandas as pd
+import polars as pl
 
-# PySpark — fully lazy, no .collect(), no driver OOM
-report = pyspark.validate(spark, df, rules)
+from sumeh import duckdb, polars
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+df = pd.DataFrame({"user_id": [1, 2, 2], "age": [30, 25, -1]})
+rules = [
+    RuleDefinition(field="user_id", check_type="is_unique"),
+    RuleDefinition(field="age", check_type="is_positive"),
+]
+
+# Polars
+good_df, bad_df = polars.validate(pl.from_pandas(df), rules).split()
+# -> pl.DataFrame, pl.DataFrame
+
+# DuckDB: bifurcation at the SQL layer
+con = duckdb_lib.connect()
+con.register("stg_orders", df)
+report = duckdb.validate("stg_orders", rules, connection=con, bifurcate=True)
+good_df, bad_df = report.split()
+# -> pandas.DataFrame, pandas.DataFrame (report.df has every row plus _dq_errors)
+```
+
+<!-- skip-test: needs a Spark session with Java; covered by tests/engines/test_pyspark.py -->
+```python
+from sumeh import pyspark
+
+# df is a Spark DataFrame
+report = pyspark.validate(df, rules)
 good_df, bad_df = report.split()
 good_df.write.parquet("s3://bucket/clean/")
 bad_df.write.parquet("s3://bucket/quarantine/")
-
-# Dask
-good_df, bad_df = dask.validate(df, rules).split()
-# → dask.DataFrame, dask.DataFrame
-
-# DuckDB — bifurcation at the SQL layer
-report = duckdb.validate(con=con, df="stg_orders", rules=rules, bifurcate=True)
-good_df, bad_df = report.split()
-# → pandas.DataFrame, pandas.DataFrame (report.df has every row plus _dq_errors)
-good_df.to_parquet("clean.parquet")
 ```
 
-Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected.
+Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected. Note that PySpark still runs one Spark job per rule (plus a row count) to compute the metrics, so a validation run is not a single distributed pass; see issue [#28](https://github.com/maltzsama/sumeh/issues/28).
 
-> Aggregation rules (`has_mean`, `has_cardinality`, etc.) are table-level checks — they are evaluated and reported, but they have no row-level counterpart and do not affect which rows end up in `bad_df`.
+> Aggregation rules (`has_mean`, `has_cardinality`, etc.) are table-level checks: they are evaluated and reported, but they have no row-level counterpart and do not affect which rows end up in `bad_df`.
+
+> Dask validates and reports, but does not produce a validated DataFrame, so `report.split()` and `report.df` are not available there.
 
 ---
 
@@ -518,30 +628,28 @@ Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each
 Generate the full validation SQL for any dialect without executing it. Useful for auditing, CI dry-runs, or submitting to an external scheduler.
 
 ```python
-from sumeh import sql_core
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines import sql_core
 
 rules = [
-  RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0),
-  RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
-  RuleDefinition(field="age", check_type="has_mean", value=35.0, threshold=0.1),
+    RuleDefinition(field="user_id", check_type="is_unique", threshold=1.0),
+    RuleDefinition(field="email", check_type="is_complete", threshold=1.0),
+    RuleDefinition(field="age", check_type="has_mean", value=35.0, tolerance=0.1),
 ]
 
-sql = sql_core.get_validation_sql(
-  table="bronze.stg_transactions",
-  rules=rules,
-  dialect="bigquery",  # "snowflake", "duckdb", "trino", "spark", "postgres", ...
+sql, rule_ids = sql_core.compile_rules_to_sql(
+    rules,
+    table_name="bronze.stg_transactions",
+    dialect="bigquery",  # "snowflake", "duckdb", "trino", "spark", "postgres", ...
 )
 
-print(sql)
-# SELECT
-#   CAST(COUNT(user_id) AS FLOAT64) / COUNT(*) AS is_unique__user_id,
-#   CAST(COUNT(email) AS FLOAT64) / COUNT(*) AS is_complete__email,
-#   AVG(age) AS has_mean__age
-# FROM bronze.stg_transactions
+print(sql)  # one SELECT: one aliased column per rule (rule_0, rule_1, ...)
+print(rule_ids)  # the rule ids, in the same order as the columns
 ```
 
-All SQL is built through SQLGlot's AST — no string concatenation, no injection surface, full dialect normalization.
+Each SQL engine also exposes `get_validation_sql(rules, table_name, global_filter=None)` for its own dialect, for example `from sumeh import bigquery; bigquery.get_validation_sql(rules, "bronze.stg_transactions")`.
+
+All SQL is built through SQLGlot's AST: no string concatenation and full dialect normalization. Table names are validated and rendered through SQLGlot. The `satisfies` rule and rule `filter`s accept SQL written by the caller; sanitizing it stays the caller's responsibility.
 
 ---
 
@@ -573,48 +681,58 @@ CREATE TABLE schema_registry (
 ### Extract and Validate
 
 ```python
-from sumeh import extract_schema, validate_schema, get_schema_config
 import pandas as pd
 
-df = pd.read_csv("users.csv")
+from sumeh.core.services.schema import SchemaDef, extract_schema, validate
+
+df = pd.DataFrame({"user_id": [1, 2], "email": ["a@x.com", "b@x.com"], "age": [30, 41]})
 
 # Extract what the DataFrame actually has
-actual_schema = extract_schema.pandas(df)
+actual_schema = extract_schema(df)  # {"user_id": {"type": "integer"}, ...}
 
-# Load what it should have
-expected_schema = get_schema_config.csv("schema_registry.csv", table="users")
-# or: get_schema_config.bigquery(project_id=..., dataset_id=..., table_id="users")
-# or: get_schema_config.postgresql(host=..., schema="public", table="users")
+# Define what it should have (column name -> type, or a dict of options)
+expected = SchemaDef.from_dict(
+    {
+        "user_id": "integer",
+        "email": "string",
+        "age": {"type": "integer", "is_optional": False},
+    },
+    strict=False,  # True also reports columns that are not in the schema
+)
 
 # Compare
-is_valid, errors = validate_schema.pandas(df, expected_schema)
+schema_report = validate(df, expected)
 
-if not is_valid:
-    for field, error in errors:
-        print(f"  ✗ {field}: {error}")
+if not schema_report.passed:
+    print(schema_report.missing_cols, schema_report.type_errors, schema_report.extra_cols)
 ```
 
-Available for all engines: `extract_schema.{engine}()` and `validate_schema.{engine}()` for pandas, polars, pyspark, and duckdb.
+`extract_schema` and `validate` work on Pandas, Polars, PySpark and Dask DataFrames. The `schema_registry` table above is a storage convention: load its rows with your own tools and build the `SchemaDef` from them.
 
 ---
 
 ## Data Profiling
 
-Generate column-level statistics — without writing any validation rules.
+Generate column-level statistics, without writing any validation rules.
 
 ```python
-from sumeh.core.services.profiler import profile
+import pandas as pd
 
-stats = profile(df)
+from sumeh import pandas
+from sumeh.core.services.profiler.profiler import DataProfiler
+
+df = pd.DataFrame({"user_id": [1, 2, 3], "email": ["a@x.com", None, "c@x.com"], "age": [30, 41, 25]})
+
+stats = DataProfiler.profile(df, pandas)  # the engine module that matches the DataFrame
 
 print(stats["table_stats"])
-# { "total_rows": 10000, "columns_count": 12 }
+# {"total_rows": 3, "execution_time_ms": ..., "columns_count": 3, "sampled": False}
 
-for col, s in stats["column_profiles"].items():
-    print(f"{col}: nulls={s['null_count']}, distinct={s['distinct_count']}, mean={s.get('mean')}")
+for col, col_stats in stats["column_profiles"].items():
+    print(f"{col}: nulls={col_stats['null_count']}, distinct={col_stats['distinct_count']}, mean={col_stats.get('mean')}")
 ```
 
-The profiler output is directly consumable by the OpenMetadata exporter — see below.
+`DataProfiler.profile(df, engine_module, sample_size=None)` runs on Pandas, Polars, PySpark, Dask and Ray; pass `sample_size=0.1` to profile a 10% sample. The output is directly consumable by the OpenMetadata exporter, see below.
 
 ---
 
@@ -623,37 +741,44 @@ The profiler output is directly consumable by the OpenMetadata exporter — see 
 Export validation results and profiling statistics to OpenMetadata **without the `openmetadata-ingestion` SDK**.
 
 ```python
+import pandas as pd
+
+from sumeh import pandas
+from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.core.services.profiler.profiler import DataProfiler
 from sumeh.exporters.openmetadata import OpenMetadataExport
-from sumeh.core.services.profiler import profile
-import requests
+
+df = pd.DataFrame({"user_id": [1, 2, 3], "email": ["a@x.com", None, "c@x.com"]})
+report = pandas.validate(df, [RuleDefinition(field="email", check_type="is_complete")])
 
 exporter = OpenMetadataExport(table_fqn="iceberg.bronze.stg_transactions")
 
-# --- Validation payloads ---
+# Validation payloads
 payload = exporter.validation(report)
+payload["definitions"]  # list of CreateTestCaseRequest dicts
+payload["results"]      # list of TestCaseResult dicts
 
-# payload["definitions"] → list of CreateTestCaseRequest dicts
+# Profiling payload
+profile_payload = exporter.profile(DataProfiler.profile(df, pandas))
+```
+
+Sending the payloads is up to you:
+
+<!-- skip-test: needs a running OpenMetadata server -->
+```python
+import requests
+
 for definition in payload["definitions"]:
-    requests.post(
-        f"{om_url}/api/v1/dataQuality/testCases",
-        json=definition, headers=auth_headers
-    )
+    requests.post(f"{om_url}/api/v1/dataQuality/testCases", json=definition, headers=auth_headers)
 
-# payload["results"] → list of TestCaseResult dicts
 for result in payload["results"]:
     fqn = result["test_case_fqn"]
     requests.post(
         f"{om_url}/api/v1/dataQuality/testCases/{fqn}/testCaseResult",
-        json=result["payload"], headers=auth_headers
+        json=result["payload"], headers=auth_headers,
     )
 
-# --- Profiling payload ---
-stats = profile(df)
-profile_payload = exporter.profile(stats)
-requests.put(
-    f"{om_url}/api/v1/tables/{table_id}/tableProfile",
-    json=profile_payload, headers=auth_headers
-)
+requests.put(f"{om_url}/api/v1/tables/{table_id}/tableProfile", json=profile_payload, headers=auth_headers)
 ```
 
 The exporter is pure Python with zero I/O. It generates dicts. You own the HTTP calls, the auth, and the retry logic. Nothing is ever sent without your explicit call.
@@ -662,10 +787,10 @@ The exporter is pure Python with zero I/O. It generates dicts. You own the HTTP 
 
 ## SQL DDL Generator
 
-Generate `rules` and `schema_registry` table DDL for 17+ SQL dialects.
+Generate `rules` and `schema_registry` table DDL for 17 SQL dialects.
 
 ```python
-from sumeh.generators import SQLGenerator
+from sumeh.generators import SQLGenerator, transpile
 
 # PostgreSQL
 print(SQLGenerator.generate(table="rules", dialect="postgres", schema="public"))
@@ -676,14 +801,14 @@ print(SQLGenerator.generate(
     dialect="bigquery",
     schema="my_dataset",
     partition_by="DATE(created_at)",
-    cluster_by=["table_name", "environment"]
+    cluster_by=["table_name", "environment"],
 ))
 
 # Snowflake with clustering key
 print(SQLGenerator.generate(
     table="rules",
     dialect="snowflake",
-    cluster_by=["environment", "table_name"]
+    cluster_by=["environment", "table_name"],
 ))
 
 # Redshift with distribution and sort keys
@@ -691,18 +816,21 @@ print(SQLGenerator.generate(
     table="rules",
     dialect="redshift",
     distkey="table_name",
-    sortkey=["created_at", "environment"]
+    sortkey=["created_at", "environment"],
 ))
 
+# Both tables at once
+print(SQLGenerator.generate(table="all", dialect="duckdb"))
+
 # Transpile SQL between dialects
-transpiled = SQLGenerator.transpile(
+bigquery_sql = transpile(
     "SELECT * FROM users WHERE created_at >= CURRENT_DATE - 7",
     from_dialect="postgres",
-    to_dialect="bigquery"
+    to_dialect="bigquery",
 )
 
 # Introspect
-print(SQLGenerator.list_dialects())  # ['athena', 'bigquery', 'databricks', 'duckdb', ...]
+print(SQLGenerator.list_dialects())  # ['athena', 'bigquery', 'clickhouse', ...]
 print(SQLGenerator.list_tables())    # ['rules', 'schema_registry']
 ```
 
@@ -710,43 +838,32 @@ print(SQLGenerator.list_tables())    # ['rules', 'schema_registry']
 
 ## CLI
 
+The CLI has three commands: `validate`, `sql` and `ddl` (see `sumeh --help`). Data files can be CSV, Parquet or JSON; the rules file is a CSV (see [Loading from CSV](#loading-from-csv)).
+
 ```bash
-# Validate a file — defaults to Pandas engine
+# Validate a file (Pandas engine by default)
 sumeh validate data.csv rules.csv
 
-# Choose engine
-sumeh validate data.parquet rules.csv --engine polars
-sumeh validate data.csv rules.csv     --engine duckdb --format json
+# Choose the engine (pandas, polars, dask, pyspark, duckdb) and the report format (json, table, summary)
+sumeh validate data.csv rules.csv --engine polars
+sumeh validate data.csv rules.csv --engine duckdb --format json
 
 # Save clean and quarantine splits
 sumeh validate data.csv rules.csv \
-  --output     clean/data.csv     \
-  --quarantine quarantine/data.csv
+  --output     clean_data.csv \
+  --quarantine quarantine_data.csv
 
-# CI/CD gate — exits with code 1 if any rule fails
+# CI/CD gate: exits with code 1 if any rule fails
 sumeh validate data.csv rules.csv --fail-on-error
 
 # Generate validation SQL without executing it
 sumeh sql rules.csv --table bronze.orders --dialect bigquery
-sumeh sql rules.csv --table bronze.orders --dialect snowflake
+sumeh sql rules.csv --table bronze.orders --dialect snowflake --output validation.sql
 
-# Schema operations
-sumeh schema extract  --data data.csv --output schema.json
-sumeh schema validate --data data.csv --registry schema_registry.csv
-
-# DDL generation
-sumeh ddl generate --table rules           --dialect postgres
-sumeh ddl generate --table schema_registry --dialect bigquery
-
-# Rule introspection
-sumeh rules list
-sumeh rules info is_complete
-sumeh rules search "date"
-sumeh rules template
-
-
-# System info
-sumeh info
+# DDL generation (rules, schema_registry or all)
+sumeh ddl rules --dialect postgres
+sumeh ddl schema_registry --dialect bigquery
+sumeh ddl all --dialect postgres --schema dq_framework --output tables.sql
 ```
 
 ---
@@ -763,7 +880,7 @@ sumeh/
 │   │   ├── validation.py       # ValidationReport, ValidationResult, ValidationStatus
 │   │   └── metrics.py          # MetricResult
 │   ├── rules/
-│   │   ├── manifest.json       # 50+ rule definitions — single source of truth
+│   │   ├── manifest.json       # 54 rule definitions — single source of truth
 │   │   └── rule_definition.py  # RuleDefinition dataclass
 │   ├── logic/
 │   │   └── comparators.py      # Constraint classes per category
@@ -780,7 +897,7 @@ sumeh/
 │   │
 │   ├── pandas/                 # Boolean mask bifurcation
 │   ├── polars/                 # list.len() bifurcation
-│   ├── pyspark/                # fail_condition Column expressions — no .collect()
+│   ├── pyspark/                # fail_condition Column expressions for bifurcation
 │   ├── dask/                   # Out-of-core parallel
 │   ├── duckdb/                 # sql_core + in-process SQL bifurcation
 │   ├── bigquery/               # sql_core + BigQuery client
@@ -796,10 +913,10 @@ sumeh/
 ├── exporters/
 │   └── openmetadata.py         # Zero-SDK OpenMetadata payload generator
 ├── generators/
-│   ├── ddl.py                  # SQL DDL for 17+ dialects
+│   ├── ddl.py                  # SQL DDL for 17 dialects
 │   └── transpiler.py           # SQLGlot-based dialect transpiler
 └── cli/
-    └── commands/               # validate, sql, ddl, schema, rules
+    └── commands/               # validate, sql, ddl
 ```
 
 ### Design Decisions
@@ -814,9 +931,9 @@ This eliminates escape sequence bugs and the silent drift that comes from dialec
 string templates. Note: the `satisfies` rule accepts arbitrary SQL from the caller — input
 sanitization is the caller's responsibility, as with any parameterized query layer.
 
-**Fail-condition pattern for PySpark.** Analyzers return `Column` expressions applied lazily across the cluster. `.collect()` is never called — not even for sampling. Calling `.collect()` on a dataset of any real scale is a driver OOM waiting to happen. The full validation result is computed in a single distributed aggregation pass.
+**Fail-condition pattern for PySpark.** Analyzers return `Column` expressions, and the good/bad split is built from those same expressions as lazy Spark columns: failing row ids are never collected to the driver, so bifurcation does not risk a driver OOM. The per-rule metrics are still computed with one Spark job per rule (issue [#28](https://github.com/maltzsama/sumeh/issues/28)).
 
-**Single-pass bifurcation.** Validation and the good/bad row split happen in one scan. The `_dq_errors` array column is populated per row during the same pass that computes per-rule metrics. The dataset is never read twice.
+**One annotation per row.** Row-level rules populate a per-row `_dq_errors` column, and the good/bad split is derived from it, so the split needs no extra joins or second pass over the rules.
 
 ---
 
@@ -824,6 +941,7 @@ sanitization is the caller's responsibility, as with any parameterized query lay
 
 ### Import pattern
 
+<!-- skip-test: v1.x API shown for comparison -->
 ```python
 # v1.x
 from sumeh import validate, summarize
@@ -836,6 +954,7 @@ report = pandas.validate(df, rules)
 
 ### Rule class
 
+<!-- skip-test: v1.x API shown for comparison -->
 ```python
 # v1.x
 from sumeh.core.rules import RuleDef
@@ -848,14 +967,38 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 rule = RuleDefinition(field="email", check_type="is_complete", threshold=0.99)
 ```
 
-# Loading Rules from Databases
+`sumeh.core.rules.rule_model` still imports, but it is a deprecated alias of `rule_definition`.
 
-In Sumeh v2.0, built-in proprietary database connectors (`get_rules_config`) have been removed to keep the core library lightweight and give you full control over connection management. 
+### Working with results
 
-You now load rule configurations using standard Python data libraries (like Pandas, SQLAlchemy, or DuckDB) and map the results directly to the `RuleDefinition` dataclass.
+<!-- skip-test: v1.x API shown for comparison -->
+```python
+# v1.x: unpack a 3-tuple
+df_errors, violations, table_summary = validate.pandas(df, rules)
+summary = summarize.pandas((df_errors, violations, table_summary), rules, len(df))
 
-## PostgreSQL / MySQL (via Pandas & SQLAlchemy)
+# v2.0: everything lives on the report
+report = pandas.validate(df, rules)
+summary = report.summary()           # dict
+good_df, bad_df = report.split()     # bifurcation
+annotated = report.df                # DataFrame with _dq_errors column
+```
 
+### cuallee
+
+The `cuallee` backend has been removed. v2.0 has its own validation engine built from scratch.
+
+---
+
+## Loading Rules from Databases
+
+In Sumeh v2.0, the built-in database connectors (`get_rules_config`) have been removed to keep the core library lightweight and give you full control over connection management.
+
+You now load rule configurations using standard Python data libraries (like Pandas, SQLAlchemy, or DuckDB) and map each row with `RuleDefinition.from_dict`. Unlike `RuleDefinition(**row)`, `from_dict` accepts the extra columns of the rules table (`environment`, `table_name`, `created_at`, ...; they are kept in `rule.metadata`), reads `rule_id` or `id`, and parses string values such as `"[18, 120]"`.
+
+### PostgreSQL / MySQL (via Pandas & SQLAlchemy)
+
+<!-- skip-test: needs a running PostgreSQL server -->
 ```python
 import pandas as pd
 from sqlalchemy import create_engine
@@ -863,16 +1006,15 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 
 # 1. Connect and query your rules table
 engine = create_engine("postgresql://user:secret@localhost:5432/mydb")
-query = "SELECT * FROM public.dq_rules WHERE execute = true"
-df_rules = pd.read_sql(query, engine)
+df_rules = pd.read_sql("SELECT * FROM public.dq_rules WHERE execute = true", engine)
 
 # 2. Map DataFrame rows to RuleDefinition objects
-rules = [RuleDefinition(**row) for row in df_rules.to_dict(orient="records")]
-
+rules = [RuleDefinition.from_dict(row) for row in df_rules.to_dict(orient="records")]
 ```
 
-## BigQuery (via Google Cloud Client)
+### BigQuery (via Google Cloud Client)
 
+<!-- skip-test: needs BigQuery credentials -->
 ```python
 from google.cloud import bigquery
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -880,38 +1022,41 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 client = bigquery.Client(project="my-project")
 query = "SELECT * FROM `my-project.my_dataset.dq_rules` WHERE execute = TRUE"
 
-# Fetch results and convert directly
-records = client.query(query).result()
-rules = [RuleDefinition(**dict(row)) for row in records]
-
+rules = [RuleDefinition.from_dict(dict(row)) for row in client.query(query).result()]
 ```
 
-## DuckDB (Native)
+### DuckDB (Native)
 
 ```python
 import duckdb
 from sumeh.core.rules.rule_definition import RuleDefinition
 
-conn = duckdb.connect("warehouse.db")
+conn = duckdb.connect()  # or duckdb.connect("warehouse.db")
+conn.execute("""
+    CREATE TABLE dq_rules AS
+    SELECT * FROM (VALUES
+        ('email', 'is_complete', NULL, 1.0, TRUE),
+        ('age', 'is_between', '[18, 120]', 1.0, TRUE)
+    ) AS t(field, check_type, value, threshold, execute)
+""")
 
 # Fetch directly as a Pandas DataFrame
 df_rules = conn.execute("SELECT * FROM dq_rules WHERE execute = true").df()
 
 # Map to dataclass
-rules = [RuleDefinition(**row) for row in df_rules.to_dict(orient="records")]
-
+rules = [RuleDefinition.from_dict(row) for row in df_rules.to_dict(orient="records")]
 ```
 
-## Passing Rules to the Engine
+### Passing Rules to the Engine
 
 Once your `rules` list is populated, you pass it to any engine exactly the same way:
 
+<!-- skip-test: needs a Spark session with Java; covered by tests/engines/test_pyspark.py -->
 ```python
 from sumeh import pyspark
 
-# Validate using the loaded database rules
-report = pyspark.validate(spark_session, df, rules)
-
+# df is a Spark DataFrame
+report = pyspark.validate(df, rules)
 ```
 
 ### Rules table DDL
@@ -931,33 +1076,16 @@ CREATE TABLE dq_rules (
     check_type    VARCHAR(100) NOT NULL,
     value         TEXT,
     threshold     FLOAT        DEFAULT 1.0,
+    tolerance     FLOAT,                   -- table-level rules only
+    rule_id       VARCHAR(255),            -- stable rule id (optional)
+    filter        TEXT,                    -- SQL row filter (SQL engines only)
     execute       BOOLEAN      DEFAULT TRUE,
     created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP
 );
 ```
 
-Generate this DDL for any dialect with `sumeh sql generate --table rules --dialect <dialect>`.
-
----
-
-### Working with results
-
-```python
-# v1.x — unpack 3-tuple
-df_errors, violations, table_summary = validate.pandas(df, rules)
-summary = summarize.pandas((df_errors, violations, table_summary), rules, len(df))
-
-# v2.0 — everything lives on the report
-report   = pandas.validate(df, rules)
-summary  = report.summary()          # dict
-good_df, bad_df = report.split()     # bifurcation
-annotated = report.df                # DataFrame with _dq_errors column
-```
-
-### cuallee
-
-The `cuallee` backend has been removed. v2.0 has its own validation engine built from scratch.
+Generate this DDL for any dialect with `sumeh ddl rules --dialect <dialect>`.
 
 ---
 
@@ -966,17 +1094,19 @@ The `cuallee` backend has been removed. v2.0 has its own validation engine built
 ```bash
 git clone https://github.com/maltzsama/sumeh.git
 cd sumeh
-git checkout develop
-poetry install --with dev
+pip install -e ".[dev,polars,duckdb,dask,pyspark]"
 
 # All tests
-poetry run pytest
+pytest
 
 # Engine-specific
-poetry run pytest tests/engines/test_pandas.py  -v
-poetry run pytest tests/engines/test_polars.py  -v
-poetry run pytest tests/engines/test_duckdb.py  -v
-poetry run pytest tests/engines/test_pyspark.py -v
+pytest tests/engines/test_pandas.py  -v
+pytest tests/engines/test_polars.py  -v
+pytest tests/engines/test_duckdb.py  -v
+pytest tests/engines/test_pyspark.py -v
+
+# The README and quickstart examples are executed as tests
+pytest tests/docs -v
 ```
 
 To add a new rule:
@@ -985,6 +1115,8 @@ To add a new rule:
 2. Implement an `Analyzer` in the target engine's `analyzers.py`
 3. Register it in the engine's `registry.py`
 4. Write tests
+
+Examples in `README.md` and `docs/quickstart.md` are run by `tests/docs/test_readme_examples.py`. A ```` ```python ```` block that cannot run in CI (cloud credentials, a cluster, files that do not exist) must be preceded by a `<!-- skip-test: reason -->` line; it is then only compiled and its `sumeh.<engine>.validate(...)` keyword arguments are checked against the real signature.
 
 Releases are automated via semantic-release. Merging to `main` with a conventional commit triggers versioning, changelog generation, and PyPI publishing via Trusted Publishers.
 
