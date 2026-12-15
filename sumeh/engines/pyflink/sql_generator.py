@@ -7,6 +7,7 @@ Generates Flink SQL with UDF calls based on validation rules.
 from typing import List
 
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.sql_core.identifiers import table_sql
 
 
 def generate_validation_sql(rules: List[RuleDefinition], table_name: str) -> str:
@@ -22,11 +23,14 @@ def generate_validation_sql(rules: List[RuleDefinition], table_name: str) -> str
     Returns:
         Flink SQL query string
     """
+    # Validates the name before any SQL is built (raises ValueError)
+    source = table_sql(table_name, "spark")  # Flink quotes with backticks like Spark
+
     # Filter only row-level rules
     row_rules = [r for r in rules if r.is_applicable_for_level("ROW")]
 
     if not row_rules:
-        return f"SELECT *, ARRAY[] as _dq_errors FROM {table_name}"
+        return f"SELECT *, ARRAY[] as _dq_errors FROM {source}"
 
     # Build validation checks
     checks = []
@@ -37,7 +41,7 @@ def generate_validation_sql(rules: List[RuleDefinition], table_name: str) -> str
             checks.append(check_sql)
 
     if not checks:
-        return f"SELECT *, ARRAY[] as _dq_errors FROM {table_name}"
+        return f"SELECT *, ARRAY[] as _dq_errors FROM {source}"
 
     # Generate SQL
     checks_sql = ",\n        ".join(checks)
@@ -47,7 +51,7 @@ def generate_validation_sql(rules: List[RuleDefinition], table_name: str) -> str
     ARRAY[
         {checks_sql}
     ] as _dq_errors
-FROM {table_name}"""
+FROM {source}"""
 
     return sql
 
