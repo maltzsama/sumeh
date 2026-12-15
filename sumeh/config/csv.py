@@ -16,7 +16,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
     Load validation rules from CSV file.
 
     CSV Format:
-        field,check_type,value,threshold,level,category
+        field,check_type,value,threshold,level,category,execute
         email,is_complete,,1.0,ROW,completeness
         age,is_positive,,,ROW,comparison
         age,is_between,"[0,120]",,ROW,comparison
@@ -63,6 +63,14 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
             except Exception:
                 threshold = 1.0
 
+            # Parse execute (absent or empty means True)
+            execute_raw = (row.get("execute") or "").strip()
+            execute = (
+                execute_raw.lower() in ("true", "1", "yes", "y", "t")
+                if execute_raw
+                else True
+            )
+
             # Create RuleDef
             rule = RuleDefinition(
                 field=row["field"],
@@ -71,6 +79,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
                 threshold=threshold,
                 level=row.get("level", "ROW"),
                 category=row.get("category", "unknown"),
+                execute=execute,
             )
 
             rules.append(rule)
