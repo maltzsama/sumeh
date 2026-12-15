@@ -33,6 +33,7 @@ def make_result(
     status=ValidationStatus.PASS,
     pass_rate=1.0,
     level=ValidationLevel.ROW,
+    message=None,
 ) -> ValidationResult:
     return ValidationResult(
         check_type=check_type,
@@ -40,6 +41,7 @@ def make_result(
         status=status,
         pass_rate=pass_rate,
         level=level,
+        message=message,
     )
 
 
@@ -83,7 +85,6 @@ def make_profile_data(rows=1000, columns=5):
 
 
 class TestOpenMetadataExportInit:
-
     def test_table_fqn_stored(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         assert exporter.table_fqn == TABLE_FQN
@@ -99,7 +100,6 @@ class TestOpenMetadataExportInit:
 
 
 class TestOpenMetadataProfile:
-
     def test_returns_dict(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         result = exporter.profile(make_profile_data())
@@ -181,7 +181,6 @@ class TestOpenMetadataProfile:
 
 
 class TestOpenMetadataValidation:
-
     def test_returns_dict_with_definitions_and_results(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         report = make_report([make_result()])
@@ -221,7 +220,6 @@ class TestOpenMetadataValidation:
 
 
 class TestOpenMetadataTestDefinitions:
-
     def test_definition_has_required_keys(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         report = make_report([make_result()])
@@ -253,7 +251,6 @@ class TestOpenMetadataTestDefinitions:
 
 
 class TestOpenMetadataTestResults:
-
     def test_result_has_required_keys(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         report = make_report([make_result()])
@@ -287,6 +284,29 @@ class TestOpenMetadataTestResults:
         results = exporter.test_results(report)
         assert results[0]["payload"]["testCaseStatus"] == "Failed"
 
+    def test_skipped_maps_to_aborted(self):
+        exporter = OpenMetadataExport(TABLE_FQN)
+        report = make_report(
+            [
+                make_result(
+                    status=ValidationStatus.SKIPPED,
+                    pass_rate=None,
+                    message="Skipped: execute=False",
+                )
+            ]
+        )
+        payload = exporter.test_results(report)[0]["payload"]
+        assert payload["testCaseStatus"] == "Aborted"
+        assert payload["result"] == "Skipped: execute=False"
+
+    def test_error_without_pass_rate_does_not_crash(self):
+        exporter = OpenMetadataExport(TABLE_FQN)
+        report = make_report(
+            [make_result(status=ValidationStatus.ERROR, pass_rate=None)]
+        )
+        payload = exporter.test_results(report)[0]["payload"]
+        assert payload["testCaseStatus"] == "Failed"
+
     def test_fqn_contains_table_and_test_name(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         report = make_report([make_result(check_type="is_complete", field="email")])
@@ -305,7 +325,6 @@ class TestOpenMetadataTestResults:
 
 
 class TestTestName:
-
     def test_row_level_includes_field(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         result = make_result(check_type="is_complete", field="email")
@@ -331,7 +350,6 @@ class TestTestName:
 
 
 class TestEntityLink:
-
     def test_row_level_includes_column(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         result = make_result(field="email", level=ValidationLevel.ROW)
@@ -358,7 +376,6 @@ class TestEntityLink:
 
 
 class TestMapTestDefinition:
-
     def test_known_mapping_is_complete(self):
         exporter = OpenMetadataExport(TABLE_FQN)
         assert exporter._map_test_definition("is_complete") == "columnValuesToBeNotNull"

@@ -80,14 +80,32 @@ class OpenMetadataExport(IExporter):
                 "test_case_fqn": f"{self.table_fqn}.{self._test_name(res)}",
                 "payload": {
                     "timestamp": int(datetime.utcnow().timestamp() * 1000),
-                    "testCaseStatus": (
-                        "Success" if res.status.value == "PASS" else "Failed"
-                    ),
-                    "result": f"Sumeh Pass Rate: {getattr(res, 'pass_rate', 0.0):.2%}",
+                    "testCaseStatus": self._map_status(res.status.value),
+                    "result": self._result_text(res),
                 },
             }
             for res in report.results
         ]
+
+    @staticmethod
+    def _map_status(status: str) -> str:
+        """Map a Sumeh status to an OpenMetadata TestCaseStatus.
+
+        OpenMetadata supports Success, Failed, Aborted and Queued. Rules that
+        were not executed (SKIPPED) are reported as Aborted.
+        """
+        if status == "PASS":
+            return "Success"
+        if status == "SKIPPED":
+            return "Aborted"
+        return "Failed"
+
+    @staticmethod
+    def _result_text(res: Any) -> str:
+        if res.status.value == "SKIPPED":
+            return res.message or "Skipped: execute=False"
+        pass_rate = getattr(res, "pass_rate", None)
+        return f"Sumeh Pass Rate: {(pass_rate or 0.0):.2%}"
 
     def _test_name(self, res: Any) -> str:
         field = getattr(res, "field", None)
