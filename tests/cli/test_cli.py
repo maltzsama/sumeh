@@ -350,3 +350,88 @@ class TestCLIUtils:
             results=[], total_rows=0, execution_time_ms=0.0, engine="pandas"
         )
         print_summary(report)  # should not raise
+
+
+class TestValidateEngines:
+    @pytest.fixture
+    def dirty_csv(self, tmp_path):
+        p = tmp_path / "dirty.csv"
+        p.write_text("user_id,email\n1,a@a.com\n2,\n3,c@c.com\n")
+        return p
+
+    def test_duckdb_engine(self, dirty_csv, rules_csv):
+        result = runner.invoke(
+            validate_app, [str(dirty_csv), str(rules_csv), "-e", "duckdb"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "Unknown engine" not in result.output
+
+    def test_duckdb_engine_writes_good_and_bad(self, tmp_path, dirty_csv, rules_csv):
+        good, bad = tmp_path / "good.csv", tmp_path / "bad.csv"
+        result = runner.invoke(
+            validate_app,
+            [
+                str(dirty_csv),
+                str(rules_csv),
+                "-e",
+                "duckdb",
+                "-o",
+                str(good),
+                "-q",
+                str(bad),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert good.exists()
+        assert bad.exists()
+        assert len(pd.read_csv(good)) + len(pd.read_csv(bad)) == 3
+
+    def test_fail_on_error_exits_1_without_empty_error(self, dirty_csv, rules_csv):
+        result = runner.invoke(
+            validate_app,
+            [str(dirty_csv), str(rules_csv), "--fail-on-error"],
+        )
+        assert result.exit_code == 1
+        assert "Error:" not in result.output
+
+    def test_dask_does_not_compute_row_count(self, tmp_path, dirty_csv, monkeypatch):
+        dd = pytest.importorskip("dask.dataframe")
+        # is_unique on dask calls len() inside its analyzer; keep rules CLI-only
+        rules_csv = tmp_path / "dask_rules.csv"
+        rules_csv.write_text("field,check_type,threshold\nemail,is_complete,1.0\n")
+        calls = []
+
+        def fake_len(self):
+            calls.append(1)
+            return 0
+
+        monkeypatch.setattr(dd.DataFrame, "__len__", fake_len)
+        result = runner.invoke(
+            validate_app, [str(dirty_csv), str(rules_csv), "-e", "dask"]
+        )
+        assert result.exit_code == 0, result.output
+        assert calls == []
+
+    def test_pyspark_engine(self, tmp_path, dirty_csv, rules_csv, monkeypatch):
+        pytest.importorskip("pyspark")
+        import sys
+
+        monkeypatch.setenv("PYSPARK_PYTHON", sys.executable)
+        good, bad = tmp_path / "good_out.csv", tmp_path / "bad_out.csv"
+        result = runner.invoke(
+            validate_app,
+            [
+                str(dirty_csv),
+                str(rules_csv),
+                "-e",
+                "pyspark",
+                "-o",
+                str(good),
+                "-q",
+                str(bad),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert "Unknown engine" not in result.output
+        assert good.exists()
+        assert bad.exists()
