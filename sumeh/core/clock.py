@@ -9,12 +9,14 @@ can freeze with :func:`frozen_today`.
 
 import datetime
 from contextlib import contextmanager
-from typing import Iterator, Optional, Union
+from typing import Iterator
 
-_frozen: Optional[datetime.date] = None
+DateLike = datetime.date | str  # datetime is a date
+
+_frozen: datetime.date | None = None
 
 
-def _as_date(value: Union[datetime.date, datetime.datetime, str]) -> datetime.date:
+def _as_date(value: DateLike) -> datetime.date:
     # Imported lazily: dates.py is the ISO parser and does not need the clock.
     from sumeh.core.logic.dates import parse_iso_date
 
@@ -28,7 +30,7 @@ def today() -> datetime.date:
     return datetime.date.today()
 
 
-def set_today(value: Union[datetime.date, datetime.datetime, str, None]) -> None:
+def set_today(value: DateLike | None) -> None:
     """Freeze ``today()`` to ``value`` (ISO string, date or datetime); ``None`` unfreezes."""
     global _frozen
     _frozen = None if value is None else _as_date(value)
@@ -36,7 +38,7 @@ def set_today(value: Union[datetime.date, datetime.datetime, str, None]) -> None
 
 @contextmanager
 def frozen_today(
-    value: Union[datetime.date, datetime.datetime, str],
+    value: DateLike,
 ) -> Iterator[datetime.date]:
     """Context manager that freezes ``today()`` for the duration of the block."""
     global _frozen
