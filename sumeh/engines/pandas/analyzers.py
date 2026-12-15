@@ -6,8 +6,11 @@ All row-level + table-level analyzers for pandas engine.
 
 import pandas as pd
 
+from sumeh.core import clock
+from sumeh.core.logic.dates import parse_rule_dates
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.pandas.dates import date_fail_mask
 
 def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
     """
@@ -387,138 +390,46 @@ class LegitAnalyzer:
 # ============================================================================
 
 
+def _date_result(df, rule, metric_type, extra=None):
+    field = rule.field
+    if field not in df.columns:
+        raise KeyError(f"Field '{field}' not found")
+    fail_mask = date_fail_mask(df[field], rule.check_type, rule.value, clock.today())
+    total = len(df)
+    fail_count = int(fail_mask.sum())
+    pass_rate = (total - fail_count) / total if total > 0 else 1.0
+    return MetricResult(
+        metric_type=metric_type,
+        field=field,
+        value=pass_rate,
+        total_rows=total,
+        affected_row_ids=df.index[fail_mask].tolist(),
+        metadata={"fail_count": fail_count, "total_count": total, **(extra or {})},
+    )
+
+
 class DateAnalyzer:
+    """Relative and weekday date rules; see ``sumeh.engines.pandas.dates``."""
+
     @staticmethod
     def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
-        field = rule.field
-        check_type = rule.check_type
-
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        # Convert to datetime
-        dates = pd.to_datetime(df[field], errors="coerce")
-        today = pd.Timestamp.now().normalize()
-
-        total = len(df)
-
-        if check_type == "is_today":
-            fail_mask = dates.dt.normalize() != today
-        elif check_type in ["is_t_minus_1", "is_yesterday"]:
-            fail_mask = dates.dt.normalize() != (today - pd.Timedelta(days=1))
-        elif check_type == "is_t_minus_2":
-            fail_mask = dates.dt.normalize() != (today - pd.Timedelta(days=2))
-        elif check_type == "is_t_minus_3":
-            fail_mask = dates.dt.normalize() != (today - pd.Timedelta(days=3))
-        elif check_type == "is_past_date":
-            fail_mask = dates.dt.normalize() >= today
-        elif check_type == "is_future_date":
-            fail_mask = dates.dt.normalize() <= today
-        elif check_type == "is_on_weekday":
-            fail_mask = dates.dt.weekday >= 5
-        elif check_type == "is_on_weekend":
-            fail_mask = dates.dt.weekday < 5
-        elif check_type == "is_on_monday":
-            fail_mask = dates.dt.weekday != 0
-        elif check_type == "is_on_tuesday":
-            fail_mask = dates.dt.weekday != 1
-        elif check_type == "is_on_wednesday":
-            fail_mask = dates.dt.weekday != 2
-        elif check_type == "is_on_thursday":
-            fail_mask = dates.dt.weekday != 3
-        elif check_type == "is_on_friday":
-            fail_mask = dates.dt.weekday != 4
-        elif check_type == "is_on_saturday":
-            fail_mask = dates.dt.weekday != 5
-        elif check_type == "is_on_sunday":
-            fail_mask = dates.dt.weekday != 6
-        else:
-            raise ValueError(f"Unknown date check: {check_type}")
-
-        fail_count = int(fail_mask.sum())
-        fail_row_ids = df.index[fail_mask].tolist()
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=fail_row_ids,
-            metadata={"fail_count": fail_count, "total_count": total},
-        )
+        return _date_result(df, rule, "date")
 
 
 class DateBetweenAnalyzer:
     @staticmethod
     def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
-        field = rule.field
-        bounds = rule.value
-
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-        if not isinstance(bounds, list) or len(bounds) != 2:
-            raise ValueError("is_date_between requires [start, end]")
-
-        dates = pd.to_datetime(df[field], errors="coerce")
-        start = pd.to_datetime(bounds[0])
-        end = pd.to_datetime(bounds[1])
-
-        total = len(df)
-        fail_mask = ~dates.between(start, end)
-        fail_count = int(fail_mask.sum())
-        fail_row_ids = df.index[fail_mask].tolist()
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date_between",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=fail_row_ids,
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "start": str(start),
-                "end": str(end),
-            },
+        start, end = parse_rule_dates("is_date_between", rule.value)
+        return _date_result(
+            df, rule, "date_between", {"start": str(start), "end": str(end)}
         )
 
 
 class DateComparisonAnalyzer:
     @staticmethod
     def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
-        field = rule.field
-        check_type = rule.check_type
-        target_date = pd.to_datetime(rule.value)
-
-        if field not in df.columns:
-            raise KeyError(f"Field '{field}' not found")
-
-        dates = pd.to_datetime(df[field], errors="coerce")
-        total = len(df)
-
-        if check_type == "is_date_after":
-            fail_mask = dates <= target_date
-        else:  # is_date_before
-            fail_mask = dates >= target_date
-
-        fail_count = int(fail_mask.sum())
-        fail_row_ids = df.index[fail_mask].tolist()
-        pass_rate = (total - fail_count) / total if total > 0 else 1.0
-
-        return MetricResult(
-            metric_type="date_comparison",
-            field=field,
-            value=pass_rate,
-            total_rows=total,
-            affected_row_ids=fail_row_ids,
-            metadata={
-                "fail_count": fail_count,
-                "total_count": total,
-                "target": str(target_date),
-            },
-        )
+        target = parse_rule_dates(rule.check_type, rule.value)
+        return _date_result(df, rule, "date_comparison", {"target": str(target)})
 
 
 # ============================================================================
