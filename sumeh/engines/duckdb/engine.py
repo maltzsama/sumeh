@@ -266,6 +266,9 @@ def _bifurcate(
             exp.Lambda(
                 this=exp.not_(exp.Is(this=exp.column("x"), expression=exp.null())),
                 expressions=[exp.to_identifier("x")],
+                # ``LAMBDA x : ...`` (DuckDB >= 1.3). The ``x -> ...`` arrow
+                # form is rejected by DuckDB 2.
+                colon=True,
             ),
         )
         inner = exp.select(star, *fail_selects).from_(source)

@@ -410,6 +410,15 @@ class TestDuckDBValidate:
         report = validate(df, rules)
         assert isinstance(report, ValidationReport)
 
+    def test_bifurcate_populates_dq_errors(self, df):
+        # Regression: DuckDB 2 rejects the ``x -> ...`` lambda arrow, so the
+        # error-list query must use the ``LAMBDA x : ...`` form.
+        rules = [RuleDefinition(field="email", check_type="is_complete")]
+        report = validate(df, rules, bifurcate=True)
+        errors = report.df_validated.to_native()["_dq_errors"].tolist()
+        assert [len(e) for e in errors] == [0, 0, 1, 0, 0]
+        assert errors[2][0]["check_type"] == "is_complete"
+
     def test_engine_is_duckdb(self, df):
         rules = [RuleDefinition(field="user_id", check_type="is_unique")]
         report = validate(df, rules)
