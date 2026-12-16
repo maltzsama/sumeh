@@ -82,6 +82,15 @@ def validate(
             )
             continue
 
+        if getattr(analyzer, "eager", False):
+            # Needs no data (schema): the metric is computed right here
+            try:
+                metric = analyzer.analyze(df, rule)
+                slots[i] = get_constraint(rule.check_type).check(metric, rule)
+            except Exception as e:
+                slots[i] = _error(rule, f"Error: {e}")
+            continue
+
         try:
             # Analyzer returns a Dask Scalar (Promise)
             lazy_metrics.append(analyzer.analyze(df, rule))

@@ -8,12 +8,16 @@ Strategy:
 """
 
 import dask.dataframe as dd
+import numpy as np
 import pandas as pd
 
 from sumeh.core import clock
 from sumeh.core.logic.dates import parse_rule_dates
 from sumeh.core.rules.rule_definition import RuleDefinition
-from sumeh.engines.pandas.dates import date_fail_mask
+from sumeh.core.logic import satisfies as satisfies_logic
+from sumeh.core.logic.date_format import is_iso_format, parse_format
+from sumeh.core.logic.table_checks import schema_metric
+from sumeh.engines.pandas.dates import date_fail_mask, date_format_fail_mask
 
 def _fail_count(fail_mask, *columns):
     """
@@ -255,33 +259,58 @@ class AggregationAnalyzer:
 
 
 # ============================================================================
-# LOGIC & CUSTOM EXPRESSIONS
+# DATE FORMAT & CUSTOM SQL
 # ============================================================================
 
 
-class LogicAnalyzer:
+class ValidateDateFormatAnalyzer:
+    @staticmethod
+    def analyze(df: dd.DataFrame, rule: RuleDefinition):
+        """Count of rows whose text is not a date in ``rule.value``'s format."""
+        fmt = rule.value
+        if not is_iso_format(fmt):
+            parse_format(fmt)  # fail fast on an unsupported pattern
+
+        def fail_mask(part: pd.Series) -> pd.Series:
+            return date_format_fail_mask(part, fmt)
+
+        return df[rule.field].map_partitions(fail_mask, meta=(rule.field, "bool")).sum()
+
+
+class SatisfiesAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
         """
-        Executes a custom Python expression string (e.g., "age > 18 and income > 0")
-        Uses df.eval() if available or falls back to map_partitions.
+        Count of rows where the SQL condition in ``rule.value`` is not TRUE
+        (FALSE or NULL). Evaluated per partition by DuckDB, never as Python.
         """
-        expression = rule.value
+        satisfies_logic.parse_condition(rule)  # fail fast on a bad condition
 
-        # Dask doesn't always support eval fully, but for simple arithmetic it works.
-        # It returns a boolean series of PASSING rows.
-        try:
-            pass_mask = df.eval(expression)
-            fail_mask = ~pass_mask
-            return fail_mask.sum()
-        except Exception:
-            # Fallback: pure python eval inside partitions
-            # Warning: Slow
-            def eval_partition(pdf):
-                try:
-                    return pdf.eval(expression)
-                except Exception:
-                    return pd.Series([False] * len(pdf), index=pdf.index)
+        def fail_mask(part: pd.DataFrame) -> pd.Series:
+            return satisfies_logic.fail_mask(part, rule)
 
-            pass_mask = df.map_partitions(eval_partition, meta=("mask", "bool"))
-            return (~pass_mask).sum()
+        return df.map_partitions(fail_mask, meta=("fail", "bool")).sum()
+
+
+# ============================================================================
+# TABLE-LEVEL: ENTROPY & SCHEMA
+# ============================================================================
+
+
+class EntropyAnalyzer:
+    @staticmethod
+    def analyze(df: dd.DataFrame, rule: RuleDefinition):
+        """Lazy Shannon entropy (bits) of the non-missing values of a column."""
+        counts = df[rule.field].dropna().value_counts()
+        p = counts / counts.sum()
+        return 0.0 - (p * np.log2(p)).sum()
+
+
+class SchemaAnalyzer:
+    """Compares the schema with ``rule.value``. Needs no data: computed eagerly."""
+
+    eager = True
+
+    @staticmethod
+    def analyze(df: dd.DataFrame, rule: RuleDefinition):
+        return schema_metric(df.drop(columns="_dq_errors", errors="ignore"), rule)

@@ -13,6 +13,7 @@ from typing import Any, Tuple
 
 import pandas as pd
 
+from sumeh.core.logic.date_format import is_iso_format, parse_format, text_of
 from sumeh.core.logic.dates import (
     DAYS_BEFORE_TODAY,
     WEEKDAY_NUMBERS,
@@ -80,3 +81,23 @@ def date_fail_mask(
     else:
         raise ValueError(f"Unknown date check: {check_type}")
     return invalid | (days.notna() & ~ok)
+
+
+def date_format_fail_mask(series: pd.Series, fmt: Any) -> pd.Series:
+    """
+    Boolean mask of the rows failing ``validate_date_format``.
+
+    ISO (default / ``%Y-%m-%d``): the value is a date, a datetime or an ISO
+    string. Any other format: the whole text matches it and spells an existing
+    date (see :mod:`sumeh.core.logic.date_format`). A missing value fails.
+    """
+    if is_iso_format(fmt):
+        days, invalid = calendar_days(series)
+        return invalid  # missing values pass, like the other value rules
+    parsed = parse_format(fmt)  # ValueError on an unsupported pattern
+
+    def bad(value: Any) -> bool:
+        text = text_of(value)
+        return text is not None and not parsed.is_valid(text)
+
+    return pd.Series([bad(v) for v in series.tolist()], index=series.index, dtype=bool)

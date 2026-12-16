@@ -3,6 +3,7 @@ PySpark engine registry - COMPLETE (48+ rules).
 """
 
 from sumeh.core.logic.comparators import (
+    SchemaConstraint,
     CompletenessConstraint,
     MultiFieldCompletenessConstraint,
     UniquenessConstraint,
@@ -24,6 +25,10 @@ from sumeh.engines.pyspark.analyzers import (
     DateBetweenAnalyzer,
     DateComparisonAnalyzer,
     AggregationAnalyzer,
+    ValidateDateFormatAnalyzer,
+    SatisfiesAnalyzer,
+    EntropyAnalyzer,
+    SchemaAnalyzer,
 )
 
 VALIDATION_REGISTRY = {
@@ -55,6 +60,9 @@ VALIDATION_REGISTRY = {
     # Pattern
     "has_pattern": (PatternAnalyzer, GenericConstraint),
     "is_legit": (LegitAnalyzer, GenericConstraint),
+    "validate_date_format": (ValidateDateFormatAnalyzer, GenericConstraint),
+    # Custom SQL
+    "satisfies": (SatisfiesAnalyzer, GenericConstraint),
     # Date
     "is_today": (DateAnalyzer, GenericConstraint),
     "is_t_minus_1": (DateAnalyzer, GenericConstraint),
@@ -82,6 +90,9 @@ VALIDATION_REGISTRY = {
     "has_mean": (AggregationAnalyzer, AggregationConstraint),
     "has_std": (AggregationAnalyzer, AggregationConstraint),
     "has_cardinality": (AggregationAnalyzer, AggregationConstraint),
+    "has_entropy": (EntropyAnalyzer, AggregationConstraint),
+    # Table-level schema
+    "validate_schema": (SchemaAnalyzer, SchemaConstraint),
 }
 
 

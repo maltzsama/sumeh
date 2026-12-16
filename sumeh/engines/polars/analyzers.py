@@ -9,6 +9,13 @@ from datetime import timedelta
 import polars as pl
 
 from sumeh.core import clock
+from sumeh.core.logic import satisfies as satisfies_logic
+from sumeh.core.logic.date_format import is_iso_format, parse_format
+from sumeh.core.logic.table_checks import (
+    entropy_metric,
+    schema_metric,
+    shannon_entropy,
+)
 from sumeh.core.logic.dates import (
     DAYS_BEFORE_TODAY,
     ISO_DATE_REGEX,
@@ -571,9 +578,91 @@ class DateComparisonAnalyzer:
         return _date_result(df, rule, "date_comparison", {"target": str(target)})
 
 
+def _condition_metric(df, rule, fail_condition, metric_type, extra=None):
+    """Row metric from a polars boolean expression that is TRUE for failing rows."""
+    total = len(df)
+    fail_count = df.select(fail_condition.sum()).item()
+    fail_row_ids = (
+        df.with_row_index().filter(fail_condition).select("index").to_series().to_list()
+    )
+    pass_rate = (total - fail_count) / total if total > 0 else 1.0
+    return MetricResult(
+        metric_type=metric_type,
+        field=rule.field,
+        value=pass_rate,
+        total_rows=total,
+        affected_row_ids=fail_row_ids,
+        metadata={"fail_count": fail_count, "total_count": total, **(extra or {})},
+    )
+
+
+class ValidateDateFormatAnalyzer:
+    """Dates written in the format of ``rule.value``; a missing value passes."""
+
+    @staticmethod
+    def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
+        field = str(rule.field)
+        if field not in df.columns:
+            raise KeyError(f"Field '{field}' not found")
+        if is_iso_format(rule.value):
+            day, invalid = _calendar_day(df, field)
+            fail_condition = invalid  # missing values pass
+        else:
+            parsed = parse_format(rule.value)  # ValueError on an unsupported pattern
+            text = pl.col(field).cast(pl.Utf8)
+            ok = text.map_elements(parsed.is_valid, return_dtype=pl.Boolean)
+            fail_condition = ~ok.fill_null(True)  # missing values pass
+        return _condition_metric(
+            df, rule, fail_condition, "date_format", {"format": rule.value}
+        )
+
+
+# ============================================================================
+# CUSTOM SQL
+# ============================================================================
+
+
+class SatisfiesAnalyzer:
+    """``rule.value`` is a SQL condition; only rows where it is TRUE pass."""
+
+    @staticmethod
+    def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
+        condition = satisfies_logic.parse_condition(rule)
+        passing = pl.sql_expr(condition.sql(dialect="postgres"))
+        fail_condition = ~passing.fill_null(False)
+        return _condition_metric(
+            df, rule, fail_condition, "satisfies", {"condition": rule.value}
+        )
+
+
 # ============================================================================
 # TABLE-LEVEL ANALYZERS
 # ============================================================================
+
+
+class EntropyAnalyzer:
+    """Shannon entropy in bits of the non-missing values of a column."""
+
+    @staticmethod
+    def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
+        field = str(rule.field)
+        if field not in df.columns:
+            raise KeyError(f"Field '{field}' not found")
+        col = df.get_column(field)
+        counts = col.drop_nulls()
+        if counts.dtype.is_float():
+            counts = counts.filter(~counts.is_nan())
+        freq = counts.value_counts().get_column("count").to_list()
+        return entropy_metric(rule, shannon_entropy(freq), len(df))
+
+
+class SchemaAnalyzer:
+    """Compares the schema of the frame with the one in ``rule.value``."""
+
+    @staticmethod
+    def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
+        internal = [c for c in df.columns if c == "_dq_errors" or c.startswith("__sumeh_row_idx__")]
+        return schema_metric(df.drop(internal), rule)
 
 
 class AggregationAnalyzer:

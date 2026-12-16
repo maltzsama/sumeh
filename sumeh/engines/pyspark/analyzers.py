@@ -15,14 +15,19 @@ distinct key set (shared by every rule on the same key).
 """
 
 import datetime
+import math
 from functools import reduce
 from typing import Any, Dict, List, Sequence, Union
 
+import sqlglot.expressions as sqlglot_exp
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 from pyspark.sql.types import DateType, TimestampNTZType, TimestampType
 
 from sumeh.core import clock
+from sumeh.core.logic import satisfies as satisfies_logic
+from sumeh.core.logic.date_format import is_iso_format, parse_format
+from sumeh.core.logic.table_checks import entropy_metric, schema_metric
 from sumeh.core.logic.dates import (
     DAYS_BEFORE_TODAY,
     ISO_DATE_REGEX,
@@ -481,6 +486,110 @@ class DateComparisonAnalyzer(RowAnalyzer):
     @classmethod
     def extra_metadata(cls, rule):
         return {"target": str(rule.value)}
+
+
+# DATE FORMAT & CUSTOM SQL
+class ValidateDateFormatAnalyzer(RowAnalyzer):
+    """Dates written in the format of ``rule.value``; a missing value passes."""
+
+    metric_type = "date_format"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        field = str(rule.field)
+        _require_columns(df, field)
+        if is_iso_format(rule.value):
+            day, invalid = _calendar_day(df, field)
+            return invalid  # missing values pass
+        # Same anchored regex + calendar guard the SQL engines generate
+        from sumeh.engines.sql_core.analyzers import format_pass_condition
+
+        passing = format_pass_condition(
+            sqlglot_exp.column(field, quoted=True), parse_format(rule.value)
+        )
+        return ~_missing(df, field) & ~F.coalesce(
+            F.expr(passing.sql(dialect="spark")), F.lit(False)
+        )
+
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"format": rule.value}
+
+
+class SatisfiesAnalyzer(RowAnalyzer):
+    """``rule.value`` is a SQL condition; only rows where it is TRUE pass."""
+
+    metric_type = "satisfies"
+
+    @classmethod
+    def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
+        condition = satisfies_logic.parse_condition(rule)
+        return ~F.coalesce(F.expr(condition.sql(dialect="spark")), F.lit(False))
+
+    @classmethod
+    def extra_metadata(cls, rule):
+        return {"condition": rule.value}
+
+
+# TABLE-LEVEL ANALYZERS: ENTROPY & SCHEMA
+class EntropyAnalyzer:
+    """
+    Shannon entropy (bits) of the non-missing values of a column. Needs the
+    value counts, so, like uniqueness, it runs one ``groupBy`` job (the engine
+    does not fold it into the combined ``df.agg``).
+    """
+
+    needs_group = True
+    _TAG = "__sumeh_entropy__"
+
+    @classmethod
+    def key_fields(cls, df: DataFrame, rule: RuleDefinition) -> tuple:
+        field = str(rule.field)
+        _require_columns(df, field)
+        return (cls._TAG, field)
+
+    @classmethod
+    def group_counts(cls, df: DataFrame, fields: Sequence[str]) -> Dict[str, float]:
+        field = fields[1]
+        counts = (
+            df.where(~_missing(df, field))
+            .groupBy(field)
+            .agg(F.count(F.lit(1)).alias("__sumeh_cnt"))
+        )
+        c = F.col("__sumeh_cnt").cast("double")
+        row = counts.agg(
+            F.sum(c).alias("n"), F.sum(c * F.log2(c)).alias("clogc")
+        ).collect()[0]
+        n, clogc = row["n"], row["clogc"]
+        if not n:
+            return {"entropy": 0.0}
+        # H = -sum(p log2 p) = log2(N) - sum(c log2 c) / N
+        return {"entropy": max(math.log2(n) - clogc / n, 0.0)}
+
+    @classmethod
+    def metric_from_group(
+        cls, rule: RuleDefinition, counts: Dict[str, float], total: int
+    ) -> MetricResult:
+        return entropy_metric(rule, counts["entropy"], total)
+
+    @classmethod
+    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        counts = cls.group_counts(df, cls.key_fields(df, rule))
+        return cls.metric_from_group(rule, counts, df.count())
+
+
+class SchemaAnalyzer:
+    """
+    Compares the schema of the DataFrame with the one in ``rule.value``. The
+    schema is metadata: no Spark job runs, the engine evaluates it directly
+    (``eager``).
+    """
+
+    eager = True
+
+    @staticmethod
+    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        return schema_metric(df.drop("_dq_errors"), rule)
 
 
 # TABLE-LEVEL AGGREGATION ANALYZERS

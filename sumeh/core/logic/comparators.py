@@ -392,3 +392,43 @@ class AggregationConstraint:
             ),
             tolerance,
         )
+
+
+class SchemaConstraint:
+    """
+    Constraint of ``validate_schema``: PASS when the schema report passed.
+
+    The message lists missing columns, type errors, metadata errors and extra
+    columns; the full report is in ``metadata``.
+    """
+
+    @staticmethod
+    def check(metric: MetricResult, rule: RuleDefinition) -> ValidationResult:
+        report = metric.metadata or {}
+        passed = bool(report.get("passed"))
+        message = None
+        if not passed:
+            issues = []
+            if report.get("missing_columns"):
+                issues.append(f"missing columns: {report['missing_columns']}")
+            if report.get("type_errors"):
+                issues.append(f"type errors: {report['type_errors']}")
+            if report.get("metadata_errors"):
+                issues.append(f"metadata errors: {report['metadata_errors']}")
+            if report.get("extra_columns"):
+                issues.append(f"unexpected columns: {report['extra_columns']}")
+            message = "Schema mismatch: " + "; ".join(issues)
+        return ValidationResult(
+            rule_id=rule.id or "",
+            level=ValidationLevel.TABLE,
+            category=rule.category or "schema",
+            check_type=rule.check_type,
+            field=str(rule.field),
+            status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
+            pass_rate=1.0 if passed else 0.0,
+            expected_value="schema",
+            actual_value="match" if passed else "mismatch",
+            violating_row_ids=[],
+            message=message,
+            metadata=report,
+        )

@@ -6,6 +6,7 @@ Ensures feature parity with Pandas engine.
 """
 
 from sumeh.core.logic.comparators import (
+    SchemaConstraint,
     CompletenessConstraint,
     MultiFieldCompletenessConstraint,
     UniquenessConstraint,
@@ -27,7 +28,10 @@ from sumeh.engines.dask.analyzers import (
     DateBetweenAnalyzer,
     DateComparisonAnalyzer,
     AggregationAnalyzer,
-    LogicAnalyzer,
+    ValidateDateFormatAnalyzer,
+    SatisfiesAnalyzer,
+    EntropyAnalyzer,
+    SchemaAnalyzer,
 )
 
 VALIDATION_REGISTRY = {
@@ -69,11 +73,12 @@ VALIDATION_REGISTRY = {
     # ========================================================================
     "has_pattern": (PatternAnalyzer, GenericConstraint),
     "is_legit": (LegitAnalyzer, GenericConstraint),
-    "logic_check": (LogicAnalyzer, GenericConstraint),
+    "satisfies": (SatisfiesAnalyzer, GenericConstraint),
     # ========================================================================
     # DATE CHECKS
     # ========================================================================
     "is_today": (DateAnalyzer, GenericConstraint),
+    "validate_date_format": (ValidateDateFormatAnalyzer, GenericConstraint),
     "is_t_minus_1": (DateAnalyzer, GenericConstraint),
     "is_t_minus_2": (DateAnalyzer, GenericConstraint),
     "is_t_minus_3": (DateAnalyzer, GenericConstraint),
@@ -101,6 +106,9 @@ VALIDATION_REGISTRY = {
     "has_mean": (AggregationAnalyzer, AggregationConstraint),
     "has_std": (AggregationAnalyzer, AggregationConstraint),
     "has_cardinality": (AggregationAnalyzer, AggregationConstraint),
+    "has_entropy": (EntropyAnalyzer, AggregationConstraint),
+    # TABLE-LEVEL SCHEMA
+    "validate_schema": (SchemaAnalyzer, SchemaConstraint),
 }
 
 

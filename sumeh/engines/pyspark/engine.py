@@ -133,7 +133,10 @@ def _plan(df: DataFrame, rule: RuleDefinition, target: str) -> _Entry:
     # an ERROR result and does not affect the others.
     try:
         entry.analyzer = get_analyzer(rule.check_type)
-        if getattr(entry.analyzer, "needs_group", False):
+        if getattr(entry.analyzer, "eager", False):
+            # Metadata only (schema): no Spark job, evaluated right here
+            _finish(entry, lambda: entry.analyzer.analyze(df, rule))
+        elif getattr(entry.analyzer, "needs_group", False):
             entry.key = entry.analyzer.key_fields(df, rule)
         else:
             entry.exprs = entry.analyzer.aggregates(df, rule)
