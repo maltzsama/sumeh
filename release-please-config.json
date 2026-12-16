@@ -12,7 +12,7 @@
         { "type": "fix", "section": "Bug Fixes" },
         { "type": "perf", "section": "Performance Improvements" },
         { "type": "revert", "section": "Reverts" },
-        { "type": "docs", "section": "Documentation" },
+        { "type": "docs", "section": "Documentation", "hidden": true },
         { "type": "build", "section": "Build System", "hidden": true },
         { "type": "chore", "section": "Miscellaneous", "hidden": true },
         { "type": "ci", "section": "Continuous Integration", "hidden": true },
