@@ -1,5 +1,33 @@
 # Changelog
 
+## [3.5.0](https://github.com/maltzsama/sumeh/compare/v3.4.2...v3.5.0) (2026-12-16)
+
+
+### Features
+
+* **deps:** support pandas 3 and rich 15 ([525237f](https://github.com/maltzsama/sumeh/commit/525237fbd34d18de17566302f39823b90732a32c))
+* **deps:** support polars 2, DuckDB 2 and dask 2026 ([67abedb](https://github.com/maltzsama/sumeh/commit/67abedbcf4411a312d8541edd8a0a3c0408de437))
+* **deps:** support PySpark 4 and Snowflake connector 5 ([951a7bd](https://github.com/maltzsama/sumeh/commit/951a7bd933bc27c7c4a38b30cb901d8bf040d84c))
+* **deps:** support sqlglot 28+ and PyAthena 5 ([65d5376](https://github.com/maltzsama/sumeh/commit/65d53762ed31df99aa4467be0b8927f6ffc504ee))
+* support Python 3.11 through 3.15 and drop Python 3.10 ([36cae97](https://github.com/maltzsama/sumeh/commit/36cae97a6d4631f62e50b2af512bc3f47d5bc1e3))
+
+
+### Bug Fixes
+
+* **engines:** implement advertised check types on DataFrame engines ([9fd9648](https://github.com/maltzsama/sumeh/commit/9fd9648264e33234bbeb35265b29188dea8688e5))
+* **pandas:** preserve source index labels and validate rule thresholds ([a9a7d60](https://github.com/maltzsama/sumeh/commit/a9a7d608d9f0d994c970ece88cd38406cea5fe96))
+* **rules:** stop advertising all_date_checks and has_infogain ([f2e61bd](https://github.com/maltzsama/sumeh/commit/f2e61bd205fd33a2319e9579167d3dcf7def37c9))
+* **sql:** generate dialect-correct SQL independent of the sqlglot version ([5aab209](https://github.com/maltzsama/sumeh/commit/5aab209af2423aece1fcfabe1802da2b2f1521af)), closes [#61](https://github.com/maltzsama/sumeh/issues/61)
+* **sql:** honor the strftime format of validate_date_format ([c5af58e](https://github.com/maltzsama/sumeh/commit/c5af58e35c13f25a6cede40b555519dc05d0e483))
+
+
+### Performance Improvements
+
+* compute PySpark rule metrics in a single aggregation pass ([8f50b2c](https://github.com/maltzsama/sumeh/commit/8f50b2cd98f9861fc9a9f510d8bd9392061f01d7))
+* compute PySpark rule metrics in a single aggregation pass ([bf34a08](https://github.com/maltzsama/sumeh/commit/bf34a086bc5cadee1e79a4dcbe082e700ad838c4))
+* vectorize _dq_errors construction in pandas and polars ([3243015](https://github.com/maltzsama/sumeh/commit/324301506f16a1ed51eb0c9e41c367dc274d562a))
+* vectorize _dq_errors construction in pandas and polars ([ff585ff](https://github.com/maltzsama/sumeh/commit/ff585ffeb763d097fa9f34514c3858be2194879a))
+
 ## v3.4.2 (2026-12-15)
 
 ### Bug Fixes
