@@ -210,14 +210,12 @@ pip install sumeh[polars,duckdb,bigquery]
 
 **Requirements:** Python 3.11+ (3.11, 3.12, 3.13, 3.14 and 3.15 are supported; 3.10 reached end of life and is no longer supported).
 
-**Engine availability on the newest Python versions.** Some third-party engine packages do not publish wheels for every CPython release yet. Last verified by dependency resolution:
+**Engine availability on the newest Python versions.** Last verified by dependency resolution against wheels only:
 
-| Python | Engines without prebuilt wheels |
-|--------|---------------------------------|
-| 3.11 - 3.14 | none |
-| 3.15 | `ray` (cannot be installed at all: no cp315 wheels), `duckdb` and `snowflake` (source build only); the core `pandas` dependency also has no 3.15 wheel yet and is built from source |
-
-Python 3.15 is still a pre-release; treat it as experimental until upstream wheels are published.
+| Python | Engines |
+|--------|---------|
+| 3.11 - 3.14 | all extras install from wheels (`pyspark` and `pyflink` are source distributions) |
+| 3.15 | all extras install except `ray`, which has no cp315 wheels yet (the Ray engine tests are skipped when Ray is not installed). `lz4`, pulled in by the `dask` and `trino` extras, has no cp315 wheel and is built from source. |
 
 ---
 
