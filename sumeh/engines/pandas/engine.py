@@ -6,11 +6,12 @@ Optimized to avoid row-by-row iteration using bulk aggregation.
 """
 
 import time
-from datetime import datetime
 from typing import List, Dict, Any
 
+import numpy as np
 import pandas as pd
 
+from sumeh.core import clock
 from sumeh.core.models.validation import (
     ValidationReport,
     ValidationResult,
@@ -53,47 +54,7 @@ def validate(
         row_results = _validate_row_level(df, row_rules)
         results.extend(row_results)
 
-        all_errors: List[Dict[str, Any]] = []
-
-        for result in row_results:
-            if result.status == ValidationStatus.FAIL and result.violating_row_ids:
-                # Create the error payload structure
-                error_payload = {
-                    "rule_id": str(getattr(result, "rule_id", "")),
-                    "check_type": str(result.check_type),
-                    "field": str(result.field),
-                    "category": str(result.category),
-                    "expected": str(result.expected_value),
-                    "actual": str(result.actual_value),
-                    "message": str(result.message),
-                    "timestamp": datetime.utcnow().isoformat(),
-                }
-
-                # Flatten: (Row ID, Error Object)
-                for rid in result.violating_row_ids:
-                    all_errors.append({"_idx": rid, "error": error_payload})
-
-        # --- MERGE BACK STRATEGY ---
-        if all_errors:
-            # Create a lightweight DF for grouping
-            err_df = pd.DataFrame(all_errors)
-
-            # Group by Index and aggregate errors into a list
-            error_series = err_df.groupby("_idx")["error"].apply(list)
-
-            # Join back to main DF
-            df = df.join(error_series.rename("_dq_errors"))
-
-            # Fill NaN (rows with no errors) with empty lists
-            mask = df["_dq_errors"].isna()
-            if mask.any():
-                # ✅ FIX: Use Series with explicit index to avoid shape mismatch
-                df.loc[mask, "_dq_errors"] = pd.Series(
-                    [[] for _ in range(mask.sum())], index=df.index[mask]
-                )
-        else:
-            # No errors found at all
-            df["_dq_errors"] = [[] for _ in range(len(df))]
+        df["_dq_errors"] = _build_error_column(row_results, len(df))
 
     else:
         # No row rules
@@ -117,6 +78,62 @@ def validate(
         engine="pandas",
         df_validated=validated_wrapper,  # Wrapper, not raw DataFrame
     )
+
+
+def _build_error_column(
+    row_results: List[ValidationResult], n_rows: int
+) -> List[List[Dict[str, Any]]]:
+    """
+    Build the per-row ``_dq_errors`` lists without creating a dict per violation.
+
+    One payload dict is built per failing rule (shared by every row that
+    violates it); violations are laid out as numpy (row position, rule order)
+    arrays, stably sorted by row so each row lists its errors in rule order,
+    and sliced into per-row lists. Rows without violations get an empty list.
+    """
+    payloads: List[Dict[str, Any]] = []
+    id_chunks: List[np.ndarray] = []
+    pos_chunks: List[np.ndarray] = []
+
+    for result in row_results:
+        if result.status == ValidationStatus.FAIL and result.violating_row_ids:
+            ids = np.asarray(result.violating_row_ids, dtype=np.int64)
+            ids = ids[(ids >= 0) & (ids < n_rows)]
+            id_chunks.append(ids)
+            pos_chunks.append(np.full(len(ids), len(payloads), dtype=np.int64))
+            payloads.append(
+                {
+                    "rule_id": str(getattr(result, "rule_id", "")),
+                    "check_type": str(result.check_type),
+                    "field": str(result.field),
+                    "category": str(result.category),
+                    "expected": str(result.expected_value),
+                    "actual": str(result.actual_value),
+                    "message": str(result.message),
+                    "timestamp": clock.utcnow().isoformat(),
+                }
+            )
+
+    column: List[List[Dict[str, Any]]] = [[] for _ in range(n_rows)]
+    if not payloads:
+        return column
+
+    row_ids = np.concatenate(id_chunks)
+    rule_pos = np.concatenate(pos_chunks)
+    if len(row_ids) == 0:
+        return column
+
+    order = np.argsort(row_ids, kind="stable")
+    row_ids = row_ids[order]
+    payload_arr = np.empty(len(payloads), dtype=object)
+    payload_arr[:] = payloads
+    flat = payload_arr[rule_pos[order]].tolist()
+
+    starts = np.flatnonzero(np.r_[True, row_ids[1:] != row_ids[:-1]])
+    ends = np.r_[starts[1:], len(row_ids)]
+    for row, lo, hi in zip(row_ids[starts].tolist(), starts.tolist(), ends.tolist()):
+        column[row] = flat[lo:hi]
+    return column
 
 
 def _validate_row_level(
