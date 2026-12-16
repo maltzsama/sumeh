@@ -1849,9 +1849,9 @@ pyasn1-modules==0.4.2 \
     --hash=sha256:29253a9207ce32b64c3ac6600edc75368f98473906e8fd1043bd6b5b1de2c14a \
     --hash=sha256:677091de870a80aae844b1ca6134f54652fa2c8c5a52aa396440ac3106e941e6
     # via google-auth
-pyathena==3.40.0 \
-    --hash=sha256:128ca4bc9a6081a740ae6e8bdec5d73ea2d6a589b83eeaa4288ade8075bebcc5 \
-    --hash=sha256:a0b3438e56ea9769d9de45616994d9574e52ce9569f07920d4069fc934512ab1
+pyathena==5.0.0 \
+    --hash=sha256:cc5fb84634359e1a1f50c5c6e9db0b2e51ec97df119309af9a72621d3a4046ec \
+    --hash=sha256:e07f2b33d4fb6749c248122ab704dd8b7a90ff5d40f2e8573b7be2792cde59b9
     # via sumeh (pyproject.toml)
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
@@ -2031,7 +2031,6 @@ python-dateutil==4.0.0 \
     #   botocore
     #   google-cloud-bigquery
     #   pandas
-    #   pyathena
     #   trino
 pytz==2026.6 \
     --hash=sha256:3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284 \
@@ -2460,9 +2459,9 @@ sqlalchemy-utils==0.43.0 \
     --hash=sha256:7e8741dbc2c0f992d2181cd69de13de292b3a2a5305a9da832e10d540abcedbf \
     --hash=sha256:b1a4739bea23a02a4cb7da9437d3e79645bac66cddec07051597149357191c09
     # via pydoris
-sqlglot==27.29.0 \
-    --hash=sha256:2270899694663acef94fa93497971837e6fadd712f4a98b32aee1e980bc82722 \
-    --hash=sha256:9a5ea8ac61826a7763de10cad45a35f0aa9bfcf7b96ee74afb2314de9089e1cb
+sqlglot==30.40.0 \
+    --hash=sha256:508b8a662e360206b1c5559fba2576f081603a54248db888b623f4d8f89b5617 \
+    --hash=sha256:89be7ff89628da0e61a9ed14fa44df987ec79fab21111acf5b8890721dddc538
     # via sumeh (pyproject.toml)
 tblib==3.2.2 \
     --hash=sha256:26bdccf339bcce6a88b2b5432c988b266ebbe63a4e593f6b578b1d2e723d2b76 \
@@ -2558,7 +2557,9 @@ typing-inspection==0.4.5 \
 tzdata==2026.6 \
     --hash=sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec \
     --hash=sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d
-    # via python-dateutil
+    # via
+    #   pyathena
+    #   python-dateutil
 tzlocal==5.4.5 \
     --hash=sha256:ba976898bad27945178c9ca25c222c19e322b30c10342b9f40b46714f70d2d5f \
     --hash=sha256:ecab534f6d65d9deb4c4ea52c121ab6dd5958e9b878e71dcb102578269752454

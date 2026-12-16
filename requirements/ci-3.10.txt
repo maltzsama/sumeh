@@ -2676,9 +2676,9 @@ sqlalchemy-utils==0.43.0 \
     --hash=sha256:7e8741dbc2c0f992d2181cd69de13de292b3a2a5305a9da832e10d540abcedbf \
     --hash=sha256:b1a4739bea23a02a4cb7da9437d3e79645bac66cddec07051597149357191c09
     # via pydoris
-sqlglot==27.29.0 \
-    --hash=sha256:2270899694663acef94fa93497971837e6fadd712f4a98b32aee1e980bc82722 \
-    --hash=sha256:9a5ea8ac61826a7763de10cad45a35f0aa9bfcf7b96ee74afb2314de9089e1cb
+sqlglot==30.40.0 \
+    --hash=sha256:508b8a662e360206b1c5559fba2576f081603a54248db888b623f4d8f89b5617 \
+    --hash=sha256:89be7ff89628da0e61a9ed14fa44df987ec79fab21111acf5b8890721dddc538
     # via sumeh (pyproject.toml)
 tblib==3.2.2 \
     --hash=sha256:26bdccf339bcce6a88b2b5432c988b266ebbe63a4e593f6b578b1d2e723d2b76 \
