@@ -6,6 +6,7 @@ a broad mix of rules, so that restructuring how the metrics are computed
 cannot change what ``validate`` reports.
 """
 
+import itertools
 import json
 import os
 
@@ -164,3 +165,125 @@ def test_results_match_pinned_snapshot(spark):
     with open(_EXPECTED_PATH) as fh:
         expected = json.load(fh)
     assert actual == json.loads(json.dumps(expected))
+
+
+# ---------------------------------------------------------------------------
+# Spark job counts
+# ---------------------------------------------------------------------------
+
+
+_GROUP_IDS = itertools.count()
+
+
+def _count_jobs(spark, fn):
+    """Number of Spark jobs triggered by ``fn`` (tracked through a job group)."""
+    sc = spark.sparkContext
+    group = f"sumeh-jobs-{next(_GROUP_IDS)}"
+    sc.setJobGroup(group, "count jobs")
+    try:
+        fn()
+        return len(sc.statusTracker().getJobIdsForGroup(group))
+    finally:
+        sc.setLocalProperty("spark.jobGroup.id", None)
+
+
+def _value_rules(n):
+    R = RuleDefinition
+    templates = [
+        lambda i: R(field="age", check_type="is_greater_than", value=i % 10),
+        lambda i: R(field="name", check_type="is_complete", threshold=0.5),
+        lambda i: R(field="email", check_type="has_pattern", value=f"x{i}|@x"),
+        lambda i: R(field="age", check_type="is_between", value=[0, 100 + i]),
+    ]
+    return [templates[i % len(templates)](i) for i in range(n)]
+
+
+def test_job_count_does_not_grow_with_number_of_value_rules(spark):
+    df = make_df(spark)
+    counts = {}
+    for n in (1, 5, 20):
+        rules = _value_rules(n)
+        counts[n] = _count_jobs(spark, lambda r=rules: validate(df, r))
+    assert counts[1] <= 2
+    assert counts[20] == counts[1], counts
+
+
+def test_job_count_with_aggregations_and_completeness_is_constant(spark):
+    df = make_df(spark)
+    R = RuleDefinition
+    rules = [
+        R(field="age", check_type="has_max", value=50, level="TABLE"),
+        R(field="age", check_type="has_mean", value=32, tolerance=0.2, level="TABLE"),
+        R(field="tag", check_type="has_cardinality", value=4, level="TABLE"),
+        *_value_rules(10),
+    ]
+    assert _count_jobs(spark, lambda: validate(df, rules)) <= 2
+
+
+def test_uniqueness_rules_share_one_job_per_key_set(spark):
+    df = make_df(spark)
+    R = RuleDefinition
+    rules = [
+        R(field="key", check_type="is_unique"),
+        R(field="key", check_type="is_primary_key"),
+        R(field=["key", "grp"], check_type="are_unique"),
+        R(field=["key", "grp"], check_type="is_composite_key"),
+    ]
+    # Each aggregation is a shuffle (2 jobs under adaptive execution): one for
+    # the total, one per distinct key set. Four rules on two key sets cost the
+    # same as two rules on two key sets.
+    two = _count_jobs(spark, lambda: validate(df, [rules[0], rules[2]]))
+    four = _count_jobs(spark, lambda: validate(df, rules))
+    assert four == two <= 6
+
+
+# ---------------------------------------------------------------------------
+# Error isolation
+# ---------------------------------------------------------------------------
+
+
+def test_rule_failing_at_execution_does_not_break_the_others(spark, monkeypatch):
+    from sumeh.engines.pyspark import analyzers
+
+    real = analyzers.CompletenessAnalyzer.aggregates.__func__
+
+    def exploding(cls, df, rule):
+        out = real(cls, df, rule)
+        if rule.field == "name":
+            from pyspark.sql import functions as F
+
+            # builds fine, fails when Spark runs it
+            out["fails"] = F.sum(F.assert_true(F.lit(False)).cast("int"))
+        return out
+
+    monkeypatch.setattr(
+        analyzers.CompletenessAnalyzer, "aggregates", classmethod(exploding)
+    )
+    R = RuleDefinition
+    report = validate(
+        make_df(spark),
+        [
+            R(field="id", check_type="is_complete"),
+            R(field="name", check_type="is_complete"),
+            R(field="score", check_type="is_complete"),
+            R(field="age", check_type="has_max", value=50, level="TABLE"),
+        ],
+    )
+    statuses = [str(r.status) for r in report.results]
+    assert statuses == [
+        "ValidationStatus.PASS",
+        "ValidationStatus.ERROR",
+        "ValidationStatus.FAIL",
+        "ValidationStatus.PASS",
+    ]
+    assert report.results[1].message.startswith("Error:")
+    assert report.total_rows == 7
+
+
+def test_no_runnable_rules_still_reports_total_rows(spark):
+    R = RuleDefinition
+    report = validate(
+        make_df(spark), [R(field="id", check_type="is_complete", execute=False)]
+    )
+    assert report.total_rows == 7
+    assert str(report.results[0].status) == "ValidationStatus.SKIPPED"
