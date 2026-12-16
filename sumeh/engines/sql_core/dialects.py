@@ -109,22 +109,14 @@ def _int_part(text: exp.Expression, start: int, length: int) -> exp.Expression:
     return exp.Cast(this=_slice(text, start, length), to=exp.DataType.build("int"))
 
 
-def _guarded_date(value: exp.Expression, parse) -> exp.Expression:
+def calendar_check(
+    year: exp.Expression, month: exp.Expression, day: exp.Expression
+) -> exp.Expression:
     """
-    ISO date parse that never raises and never depends on session settings.
-
-    ``parse`` receives the 10-character ``YYYY-MM-DD`` prefix and builds the
-    engine's conversion. It runs only inside a CASE branch reached after the
-    ISO regex and an explicit calendar check (month, day-of-month, leap year)
-    hold, so the conversion only ever sees a valid ISO date. Anything else is
-    NULL. Used where the engine has no safe cast (Redshift), where it exists
-    only in recent releases (Doris 4.0+) or where the default parse accepts
-    non-ISO text such as ``12/17/1980`` (Snowflake, ``DATE_INPUT_FORMAT=AUTO``).
+    Boolean: year >= 1, month 1-12 and day within the month (leap years
+    included), from integer expressions. Used by the ISO guard below and by
+    ``validate_date_format`` with a custom format.
     """
-    text = exp.Trim(this=_text(value))
-    year = _int_part(text, 1, 4)
-    month = _int_part(text, 6, 2)
-    day = _int_part(text, 9, 2)
     sql_int = exp.Literal.number
 
     def mod(num: exp.Expression, by: int) -> exp.Expression:
@@ -165,6 +157,25 @@ def _guarded_date(value: exp.Expression, parse) -> exp.Expression:
             expression=exp.Between(this=month.copy(), low=sql_int(1), high=sql_int(12)),
         ),
         expression=exp.Between(this=day.copy(), low=sql_int(1), high=last_day),
+    )
+    return valid
+
+
+def _guarded_date(value: exp.Expression, parse) -> exp.Expression:
+    """
+    ISO date parse that never raises and never depends on session settings.
+
+    ``parse`` receives the 10-character ``YYYY-MM-DD`` prefix and builds the
+    engine's conversion. It runs only inside a CASE branch reached after the
+    ISO regex and an explicit calendar check (month, day-of-month, leap year)
+    hold, so the conversion only ever sees a valid ISO date. Anything else is
+    NULL. Used where the engine has no safe cast (Redshift), where it exists
+    only in recent releases (Doris 4.0+) or where the default parse accepts
+    non-ISO text such as ``12/17/1980`` (Snowflake, ``DATE_INPUT_FORMAT=AUTO``).
+    """
+    text = exp.Trim(this=_text(value))
+    valid = calendar_check(
+        _int_part(text, 1, 4), _int_part(text, 6, 2), _int_part(text, 9, 2)
     )
     parsed = exp.Case(
         ifs=[

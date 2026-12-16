@@ -18,7 +18,9 @@ from sumeh.core.logic.dates import (
     WEEKDAY_NUMBERS,
     parse_rule_dates,
 )
+from sumeh.core.logic.date_format import DateFormat, is_iso_format, parse_format
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.sql_core.dialects import _int_part, calendar_check
 
 # ============================================================================
 # HELPER FUNCTIONS
@@ -467,16 +469,60 @@ class WeekdayAnalyzer(DateAnalyzer):
         return date_row_condition(rule)
 
 
+def format_pass_condition(col: exp.Expression, fmt: DateFormat) -> exp.Expression:
+    """
+    Boolean that is TRUE when the text of ``col`` matches ``fmt`` entirely and
+    spells an existing date, NULL (never raising) otherwise.
+
+    ``CASE WHEN <anchored regex> THEN <calendar and clock checks> END``: the
+    checks cast fixed-position substrings to integers, and only run for text
+    the regex accepted, so no dialect ever sees a bad cast.
+    """
+    text = exp.Cast(this=col.copy(), to=exp.DataType.build("varchar"))
+
+    def part(name: str, default: int) -> exp.Expression:
+        if name not in fmt.parts:
+            return exp.Literal.number(default)
+        start, width = fmt.parts[name]
+        return _int_part(text, start + 1, width)
+
+    checks = [calendar_check(part("year", 2000), part("month", 1), part("day", 1))]
+    for name, high in (("hour", 23), ("minute", 59), ("second", 59)):
+        if name in fmt.parts:
+            checks.append(
+                exp.Between(
+                    this=part(name, 0),
+                    low=exp.Literal.number(0),
+                    high=exp.Literal.number(high),
+                )
+            )
+    valid = checks[0]
+    for check in checks[1:]:
+        valid = exp.And(this=valid, expression=check)
+    matches = exp.RegexpLike(
+        this=text.copy(), expression=exp.Literal.string(fmt.regex)
+    )
+    return exp.Case(ifs=[exp.If(this=matches, true=valid)])
+
+
 class ValidateDateFormatAnalyzer(RowAnalyzer):
     """
-    Checks that a column can be safely parsed as DATE.
-    Transpiles to:
+    Checks that a column holds dates written in the format of ``rule.value``
+    (a ``strftime`` pattern, see :mod:`sumeh.core.logic.date_format`).
+
+    ISO (``%Y-%m-%d``, also the default when no format is given): the value
+    can be safely parsed as a DATE, like every other date rule. Transpiles to:
         BigQuery  → NOT SAFE_CAST(col AS DATE) IS NULL
         DuckDB    → NOT TRY_CAST(col AS DATE) IS NULL
         Snowflake → NOT TRY_TO_DATE(CAST(col AS VARCHAR)) IS NULL
         Trino     → NOT TRY_CAST(col AS DATE) IS NULL
         Redshift  → regex + calendar guard before CAST (no TRY_CAST)
     (see ``dialects.adapt_for_dialect``).
+
+    Any other format: the whole text must match the pattern and spell an
+    existing date (anchored regex + calendar guard, see
+    :func:`format_pass_condition`), identical on every dialect. An unsupported
+    pattern raises ``ValueError``. ``NULL`` passes (value rules ignore missing values).
     """
 
     @staticmethod
@@ -485,9 +531,11 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
         if isinstance(field, list):
             field = field[0]
         col = _to_col(field)
-        try_cast = exp.TryCast(this=col, to=exp.DataType.build("date"))
+        if not is_iso_format(rule.value):
+            return _ignore_null(format_pass_condition(col, parse_format(rule.value)), col)
+        try_cast = exp.TryCast(this=col.copy(), to=exp.DataType.build("date"))
         is_null = exp.Is(this=try_cast, expression=exp.Null())
-        return exp.Not(this=is_null)
+        return _ignore_null(exp.Not(this=is_null), col)
 
 
 class DateBetweenAnalyzer(DateAnalyzer):
