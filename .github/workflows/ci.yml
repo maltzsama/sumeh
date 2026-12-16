@@ -21,16 +21,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: pip
           cache-dependency-path: requirements/*.txt
 
       - name: Install dependencies
         run: |
-          python -m pip install --require-hashes --only-binary :all: --no-binary mysqlclient -r requirements/ci-3.11.txt
+          python -m pip install --require-hashes --only-binary :all: --no-binary mysqlclient -r requirements/ci-3.13.txt
           python -m pip install --no-deps -e .
 
       - name: Run linter (ruff)
@@ -42,10 +42,19 @@ jobs:
   test:
     name: Test Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.experimental || false }}
 
     strategy:
       matrix:
-        python-version: ['3.10', '3.11', '3.12']
+        python-version: ['3.11', '3.12', '3.13', '3.14']
+        only-binary: [':all:']
+        include:
+          # 3.15 is a pre-release: pandas (a core dependency) and several
+          # extras have no cp315 wheels yet, so they are built from source and
+          # failures here do not block the PR.
+          - python-version: '3.15'
+            only-binary: ':none:'
+            experimental: true
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,12 +65,13 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+          allow-prereleases: true
           cache: pip
           cache-dependency-path: requirements/*.txt
 
       - name: Install dependencies
         run: |
-          python -m pip install --require-hashes --only-binary :all: --no-binary mysqlclient -r requirements/ci-${{ matrix.python-version }}.txt
+          python -m pip install --require-hashes --only-binary ${{ matrix.only-binary }} --no-binary mysqlclient -r requirements/ci-${{ matrix.python-version }}.txt
           python -m pip install --no-deps -e .
 
       - name: Run tests with coverage
@@ -109,10 +119,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Python 3.11
+      - name: Set up Python 3.13
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.11'
+          python-version: '3.13'
           cache: pip
           cache-dependency-path: requirements/*.txt
 
