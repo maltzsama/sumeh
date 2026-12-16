@@ -4,7 +4,7 @@ Compiles rules into a single SELECT statement using SQLGlot AST.
 Supports Global Filters and Per-Rule Filters (SQL FILTER / CASE WHEN).
 """
 
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -31,9 +31,9 @@ def _apply_filter(
         return exp.Filter(this=node, expression=exp.Where(this=condition.copy()))
 
     if isinstance(expression, exp.AggFunc):
-        return wrap(expression)
+        return wrap(cast(exp.Expression, expression))
     for node in list(expression.find_all(exp.AggFunc)):
-        node.replace(wrap(node.copy()))
+        node.replace(wrap(cast(exp.Expression, node.copy())))
     return expression
 
 
@@ -106,7 +106,9 @@ def compile_rules_to_sql(
             expression_ast = adapt_for_dialect(analyzer.analyze(rule), dialect)
 
         if rule.filter:
-            filter_condition = sqlglot.parse_one(rule.filter, read=dialect)
+            filter_condition = cast(
+                exp.Expression, sqlglot.parse_one(rule.filter, read=dialect)
+            )
             expression_ast = _apply_filter(expression_ast, filter_condition)
             # Row count of the filtered population, used for fail counts
             count_projections.append(

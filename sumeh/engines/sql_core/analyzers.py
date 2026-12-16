@@ -6,6 +6,7 @@ Achieves parity with Pandas engine features (Dates, Patterns, Multi-field).
 """
 
 import datetime
+from typing import cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -26,7 +27,8 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 
 def _to_col(field: str) -> exp.Column:
     """Safely converts string field to Column expression."""
-    return exp.to_column(field)
+    # sqlglot 30 widens the return type (Column | Dot); a plain name is a Column
+    return cast(exp.Column, exp.to_column(field))
 
 
 def _pass_rate(condition: exp.Expression) -> exp.Expression:
@@ -343,7 +345,7 @@ class SatisfiesAnalyzer(RowAnalyzer):
         Input sanitization is the caller's responsibility.
         """
         cond = sqlglot.condition(str(rule.value))
-        return cond
+        return cast(exp.Expression, cond)
 
 
 # ============================================================================

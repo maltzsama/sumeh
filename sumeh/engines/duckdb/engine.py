@@ -5,7 +5,7 @@ No file reading magic. User must provide loaded object or table name.
 
 import time
 from datetime import datetime, timezone
-from typing import List, Union, Any, Optional
+from typing import List, Union, Any, Optional, cast
 
 import duckdb
 import sqlglot
@@ -231,7 +231,7 @@ def _bifurcate(
             )
 
         flag = f"__sumeh_fail_{len(fail_selects)}"
-        fail_selects.append(exp.alias_(fail_cond, flag))
+        fail_selects.append(cast(exp.Expression, exp.alias_(fail_cond, flag)))
         values = (
             result.rule_id,
             result.check_type,
@@ -247,9 +247,12 @@ def _bifurcate(
             for name, value in zip(_ERROR_FIELDS, values, strict=True)
         )
         structs.append(
-            sqlglot.parse_one(
-                f"CASE WHEN {exp.column(flag).sql(dialect='duckdb')} THEN {{{struct}}} END",
-                read="duckdb",
+            cast(
+                exp.Expression,
+                sqlglot.parse_one(
+                    f"CASE WHEN {exp.column(flag).sql(dialect='duckdb')} THEN {{{struct}}} END",
+                    read="duckdb",
+                ),
             )
         )
 
