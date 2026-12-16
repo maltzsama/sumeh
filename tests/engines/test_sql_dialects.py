@@ -1,0 +1,244 @@
+"""
+Dialect-specific constructs of the compiled SQL: filtered aggregates, safe
+date parsing and the sample standard deviation (issue: generated SQL must be
+valid per dialect and independent of the sqlglot version).
+"""
+
+import re
+
+import pytest
+import sqlglot
+
+from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+from sumeh.engines.sql_core.registry import row_fail_condition
+
+ALL = [
+    "duckdb",
+    "bigquery",
+    "snowflake",
+    "athena",
+    "trino",
+    "doris",
+    "redshift",
+    "databricks",
+]
+FILTER_CLAUSE = {"duckdb", "athena", "trino", "databricks"}
+NO_FILTER_CLAUSE = set(ALL) - FILTER_CLAUSE
+
+
+def _rule(field, check, value=None, filter=None):
+    return RuleDefinition(field=field, check_type=check, value=value, filter=filter)
+
+
+def _sql(rule, dialect, **kw):
+    return compile_rules_to_sql([rule], "orders", dialect, **kw)[0]
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_filter_clause_only_where_supported(dialect):
+    rules = [
+        _rule("id", "is_complete", filter="region = 'EU'"),
+        _rule("id", "is_unique", filter="region = 'EU'"),
+        _rule("x", "has_std", 1, filter="region = 'EU'"),
+        _rule("s", "has_cardinality", 1, filter="region = 'EU'"),
+    ]
+    sql = compile_rules_to_sql(rules, "orders", dialect)[0]
+    assert ("FILTER(" in sql.upper().replace(" (", "(")) == (dialect in FILTER_CLAUSE)
+    assert sqlglot.parse_one(sql, read=dialect)
+
+
+@pytest.mark.parametrize(
+    "dialect,marker",
+    [
+        ("bigquery", "IF(region = 'EU'"),
+        ("snowflake", "IFF(region = 'EU'"),
+        ("redshift", "CASE"),
+        ("doris", "CASE"),
+    ],
+)
+def test_conditional_aggregate_form(dialect, marker):
+    sql = _sql(_rule("x", "has_sum", 1, filter="region = 'EU'"), dialect)
+    assert "FILTER" not in sql.upper()
+    assert marker in re.sub(r"\s+", " ", sql)
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_count_star_total_has_no_star_inside_conditional(dialect):
+    sql = _sql(_rule("id", "is_complete", filter="region = 'EU'"), dialect)
+    assert "IFF(region = 'EU', *" not in sql
+    assert "IF(region = 'EU', *" not in sql
+
+
+SAFE_DATE = {
+    "bigquery": "SAFE_CAST(dt AS DATE)",
+    "duckdb": "TRY_CAST(dt AS DATE)",
+    "athena": "TRY_CAST(dt AS DATE)",
+    "trino": "TRY_CAST(dt AS DATE)",
+    "databricks": "TRY_CAST(dt AS DATE)",
+}
+
+
+@pytest.mark.parametrize("dialect", sorted(SAFE_DATE))
+def test_validate_date_format_uses_native_safe_cast(dialect):
+    sql = _sql(_rule("dt", "validate_date_format", "%Y-%m-%d"), dialect)
+    assert SAFE_DATE[dialect] in sql
+    assert "CAST(dt AS DATE)" not in sql.replace(SAFE_DATE[dialect], "")
+
+
+@pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize("check", ["is_past_date", "is_date_after", "is_on_monday"])
+def test_date_rules_never_use_a_raising_cast(dialect, check):
+    cond = row_fail_condition(_rule("dt", check, "2024-01-01"), dialect)
+    for cast in cond.find_all(sqlglot.exp.Cast):
+        if isinstance(cast, sqlglot.exp.TryCast) or not cast.to.is_type("date"):
+            continue
+        if isinstance(cast.this, sqlglot.exp.Literal):
+            continue  # constant DATE literal
+        # a cast of a column value is only allowed inside the ISO guard
+        assert dialect in ("redshift", "doris"), (dialect, cond.sql(dialect=dialect))
+        assert cast.find_ancestor(sqlglot.exp.Case) is not None
+    if dialect in ("redshift", "doris", "snowflake"):
+        assert "TRY_CAST" not in cond.sql(dialect=dialect)
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_has_std_is_sample_estimator(dialect):
+    sql = _sql(_rule("x", "has_std", 1), dialect)
+    assert "STDDEV_SAMP(x)" in sql
+    assert "STDDEV(" not in sql.replace("STDDEV_SAMP(", "")
+    assert "STDDEV_POP" not in sql
+
+
+def test_snowflake_row_fail_condition_is_adapted():
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y"), "snowflake")
+    assert "TRY_TO_DATE" in cond.sql(dialect="snowflake")
+
+
+# ---------------------------------------------------------------------------
+# Execution in DuckDB
+# ---------------------------------------------------------------------------
+
+duckdb = pytest.importorskip("duckdb")
+
+ROWS = [
+    (1, "2024-03-04", 1.0, "EU"),
+    (2, "2024-02-30", 2.0, "EU"),
+    (3, "not a date", 4.0, "US"),
+    (4, "2024-02-29", 8.0, "EU"),
+    (5, "2023-02-29", 16.0, "EU"),
+    (6, "2024-13-01", 32.0, "US"),
+    (7, None, 64.0, "EU"),
+    (8, "2024-04-31", 128.0, "EU"),
+    (9, "2100-02-29", 256.0, "EU"),
+    (10, "2000-02-29 10:00:00", 512.0, "EU"),
+]
+
+
+def _con():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(id INT, dt VARCHAR, x DOUBLE, region VARCHAR)")
+    con.executemany("INSERT INTO orders VALUES (?, ?, ?, ?)", ROWS)
+    return con
+
+
+def _run(sql, dialect):
+    con = _con()
+    out = None
+    for stmt in sqlglot.transpile(sql, read=dialect, write="duckdb"):
+        out = con.execute(stmt).fetchall()
+    return out
+
+
+GOOD_DATES = {1, 4, 10}
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "redshift"])
+def test_unparseable_and_impossible_dates_fail_without_raising(dialect):
+    rule = _rule("dt", "validate_date_format", "%Y-%m-%d")
+    cond = row_fail_condition(rule, dialect).sql(dialect=dialect)
+    for stmt in sqlglot.transpile(
+        f"SELECT id FROM orders WHERE {cond} ORDER BY id", read=dialect, write="duckdb"
+    ):
+        failed = {r[0] for r in _con().execute(stmt).fetchall()}
+    assert failed == {r[0] for r in ROWS} - GOOD_DATES
+
+
+def test_redshift_guarded_parse_matches_duckdb_try_cast():
+    rule = _rule("dt", "is_date_after", "2000-01-01")
+    results = {}
+    for dialect in ("duckdb", "redshift"):
+        cond = row_fail_condition(rule, dialect).sql(dialect=dialect)
+        stmts = sqlglot.transpile(
+            f"SELECT id FROM orders WHERE {cond} ORDER BY id",
+            read=dialect,
+            write="duckdb",
+        )
+        results[dialect] = _con().execute(stmts[0]).fetchall()
+    assert results["redshift"] == results["duckdb"]
+
+
+def test_filtered_aggregate_and_std_execute_in_duckdb():
+    rules = [
+        _rule("x", "has_std", 1, filter="region = 'EU'"),
+        _rule("id", "is_complete", filter="region = 'EU'"),
+    ]
+    sql, _ = compile_rules_to_sql(rules, "orders", "duckdb")
+    row = _run(sql, "duckdb")[0]
+    eu = [r[2] for r in ROWS if r[3] == "EU"]
+    mean = sum(eu) / len(eu)
+    expected = (sum((v - mean) ** 2 for v in eu) / (len(eu) - 1)) ** 0.5
+    assert row[0] == pytest.approx(expected)
+    assert row[1] == 1.0
+    assert row[3] == len(eu)
+
+
+@pytest.mark.parametrize("dialect", ["bigquery", "snowflake", "redshift", "doris"])
+def test_conditional_aggregate_matches_filter_semantics(dialect):
+    """The IF/IFF/CASE form must count exactly what FILTER (WHERE) counts."""
+    rules = [
+        _rule("x", "has_sum", 1, filter="region = 'EU'"),
+        _rule("id", "is_complete", filter="region = 'EU'"),
+        _rule("region", "has_cardinality", 1, filter="x > 3"),
+    ]
+    got = _run(compile_rules_to_sql(rules, "orders", dialect)[0], dialect)
+    want = _run(compile_rules_to_sql(rules, "orders", "duckdb")[0], "duckdb")
+    assert got == want
+
+
+GUARDED = ["redshift", "doris", "snowflake"]
+
+
+@pytest.mark.parametrize("dialect", GUARDED)
+def test_guarded_dialects_have_no_try_cast(dialect):
+    for check, value in [("validate_date_format", "%Y"), ("is_past_date", None)]:
+        sql = _sql(_rule("dt", check, value), dialect)
+        assert "TRY_CAST" not in sql.upper()
+        assert "SAFE_CAST" not in sql.upper()
+        # ISO regex guard, calendar check and the CAST only in the guarded branch
+        assert "[0-9]{4}-[0-9]{2}-[0-9]{2}" in sql
+        assert "% 400" in sql
+    snow = _sql(_rule("dt", "validate_date_format", "%Y"), "snowflake")
+    assert (
+        "TRY_TO_DATE(SUBSTRING(TRIM(CAST(dt AS VARCHAR)), 1, 10), 'YYYY-MM-DD')" in snow
+    )
+
+
+@pytest.mark.parametrize("dialect", GUARDED)
+def test_non_iso_text_fails_and_iso_passes(dialect):
+    rows = [
+        (1, "17-DEC-1980"),
+        (2, "12/17/1980"),
+        (3, "2024-02-30"),
+        (4, "2023-02-29"),
+        (5, "2024-02-29"),
+        (6, "2000-02-29 10:00:00"),
+        (7, "  2024-03-04"),
+    ]
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(id INT, dt VARCHAR)")
+    con.executemany("INSERT INTO orders VALUES (?, ?)", rows)
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y"), dialect)
+    sql = f"SELECT id FROM orders WHERE {cond.sql(dialect=dialect)} ORDER BY id"
+    stmts = sqlglot.transpile(sql, read=dialect, write="duckdb")
+    assert [r[0] for r in con.execute(stmts[0]).fetchall()] == [1, 2, 3, 4]

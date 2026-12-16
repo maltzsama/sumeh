@@ -367,16 +367,21 @@ def _calendar_day(col: exp.Expression) -> exp.Expression:
     The value is rendered as text and its leading ``YYYY-MM-DD`` is parsed, so
     DATE, TIMESTAMP and ISO-string columns share one path (for timestamps the
     date is the one printed by the engine, in its session time zone). Text that
-    is not ISO-formatted yields NULL; engines without ``TRY_CAST`` (Redshift,
-    Doris) still raise on an impossible date such as ``2024-02-30``.
+    is not ISO-formatted, or is an impossible date such as ``2024-02-30``,
+    yields NULL on every dialect (see ``dialects.adapt_for_dialect``).
     """
     text = exp.Trim(this=exp.Cast(this=col.copy(), to=exp.DataType.build("varchar")))
     looks_iso = exp.RegexpLike(
         this=text.copy(), expression=exp.Literal.string(ISO_DATE_REGEX)
     )
     parsed = exp.TryCast(
-        this=exp.Substring(
-            this=text.copy(), start=exp.Literal.number(1), length=exp.Literal.number(10)
+        this=exp.Anonymous(
+            this="SUBSTRING",
+            expressions=[
+                text.copy(),
+                exp.Literal.number(1),
+                exp.Literal.number(10),
+            ],
         ),
         to=exp.DataType.build("date"),
     )
@@ -468,8 +473,10 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
     Transpiles to:
         BigQuery  → NOT SAFE_CAST(col AS DATE) IS NULL
         DuckDB    → NOT TRY_CAST(col AS DATE) IS NULL
-        Snowflake → NOT CAST(col AS DATE) IS NULL   (raises on bad input)
+        Snowflake → NOT TRY_TO_DATE(CAST(col AS VARCHAR)) IS NULL
         Trino     → NOT TRY_CAST(col AS DATE) IS NULL
+        Redshift  → regex + calendar guard before CAST (no TRY_CAST)
+    (see ``dialects.adapt_for_dialect``).
     """
 
     @staticmethod
@@ -514,7 +521,7 @@ class AggregationAnalyzer:
         elif check_type == "has_mean":
             return exp.Avg(this=col)
         elif check_type == "has_std":
-            return exp.Stddev(this=col)
+            return exp.StddevSamp(this=col)
         elif check_type == "has_cardinality":
             return exp.Count(this=exp.Distinct(expressions=[col]))
         else:

@@ -9,56 +9,9 @@ from typing import List, Tuple, Optional, cast
 import sqlglot
 import sqlglot.expressions as exp
 
+from sumeh.engines.sql_core.dialects import adapt_for_dialect, apply_filter
 from sumeh.engines.sql_core.identifiers import table_expr
 from sumeh.engines.sql_core.registry import get_analyzer
-
-
-def _apply_filter(
-    expression: exp.Expression, condition: exp.Expression
-) -> exp.Expression:
-    """
-    Restrict every aggregate in ``expression`` to rows matching ``condition``
-    (``AGG(...) FILTER (WHERE condition)``). Ratios such as
-    ``COUNT(x) / COUNT(*)`` get the filter on each aggregate; sqlglot rewrites
-    FILTER to CASE WHEN for dialects without native support.
-    """
-
-    def wrap(node: exp.Expression) -> exp.Expression:
-        if isinstance(node, exp.Count) and isinstance(node.this, exp.Star):
-            # COUNT(*) FILTER becomes COUNT(IFF(cond, *, NULL)) on some
-            # dialects, which is invalid; COUNT(1) is equivalent.
-            node = exp.Count(this=exp.Literal.number(1))
-        return exp.Filter(this=node, expression=exp.Where(this=condition.copy()))
-
-    if isinstance(expression, exp.AggFunc):
-        return wrap(cast(exp.Expression, expression))
-    for node in list(expression.find_all(exp.AggFunc)):
-        node.replace(wrap(cast(exp.Expression, node.copy())))
-    return expression
-
-
-def adapt_for_dialect(
-    expression: exp.Expression, dialect: Optional[str]
-) -> exp.Expression:
-    """
-    Make the generated SQL keep the same semantics on every dialect.
-
-    ``has_pattern`` means *search* (``re.search``). ``REGEXP_LIKE``/``RLIKE``
-    are implicitly anchored on Snowflake, so there it becomes
-    ``REGEXP_INSTR(col, pattern) > 0``.
-    """
-    if dialect != "snowflake":
-        return expression
-
-    def rewrite(node: exp.Expression) -> exp.Expression:
-        if isinstance(node, exp.RegexpLike):
-            instr = exp.RegexpInstr(
-                this=node.this.copy(), expression=node.expression.copy()
-            )
-            return exp.GT(this=instr, expression=exp.Literal.number(0))
-        return node
-
-    return expression.transform(rewrite)
 
 
 def compile_rules_to_sql(
@@ -109,10 +62,10 @@ def compile_rules_to_sql(
             filter_condition = cast(
                 exp.Expression, sqlglot.parse_one(rule.filter, read=dialect)
             )
-            expression_ast = _apply_filter(expression_ast, filter_condition)
+            expression_ast = apply_filter(expression_ast, filter_condition, dialect)
             # Row count of the filtered population, used for fail counts
             count_projections.append(
-                _apply_filter(exp.Count(this=exp.Star()), filter_condition).as_(
+                apply_filter(exp.Count(this=exp.Star()), filter_condition, dialect).as_(
                     f"rule_{index}_total"
                 )
             )
