@@ -64,10 +64,10 @@ def _check(report, rules):
     assert len(rows) == len(EXPECTED_ROWS)
     by_rule = {r.rule_id: r for r in report.results}
     rule_ids = [r.id for r in rules]
-    for row, expected_idx in zip(rows, EXPECTED_ROWS):
+    for row, expected_idx in zip(rows, EXPECTED_ROWS, strict=True):
         assert isinstance(row, list)
         assert len(row) == len(expected_idx)
-        for err, ridx in zip(row, expected_idx):
+        for err, ridx in zip(row, expected_idx, strict=True):
             assert list(err.keys()) == ERROR_KEYS
             res = by_rule[rule_ids[ridx]]
             assert res.status == ValidationStatus.FAIL

@@ -33,7 +33,7 @@ def today() -> datetime.date:
 def utcnow() -> datetime.datetime:
     """Return the current UTC time as a naive ``datetime``.
 
-    Drop-in replacement for the deprecated ``datetime.utcnow()``: same value
+    Drop-in replacement for the deprecated naive UTC constructor: same value
     and same (naive) type, so serialized output is unchanged.
     """
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)

@@ -131,7 +131,9 @@ def _build_error_column(
 
     starts = np.flatnonzero(np.r_[True, row_ids[1:] != row_ids[:-1]])
     ends = np.r_[starts[1:], len(row_ids)]
-    for row, lo, hi in zip(row_ids[starts].tolist(), starts.tolist(), ends.tolist()):
+    for row, lo, hi in zip(
+        row_ids[starts].tolist(), starts.tolist(), ends.tolist(), strict=True
+    ):
         column[row] = flat[lo:hi]
     return column
 
