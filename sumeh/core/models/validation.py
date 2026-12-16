@@ -4,6 +4,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, Any, List, Union
 
+from sumeh.core import clock
+
 
 class ValidationLevel(Enum):
     """Validation level: ROW or TABLE."""
@@ -46,7 +48,7 @@ class ValidationResult:
     """
 
     id: str = dataclass_field(default_factory=lambda: str(uuid.uuid4()))
-    timestamp: datetime = dataclass_field(default_factory=datetime.utcnow)
+    timestamp: datetime = dataclass_field(default_factory=clock.utcnow)
 
     # Rule identification
     rule_id: str = ""
@@ -110,7 +112,7 @@ class ValidationReport:
     engine: str
     error_message: Optional[str] = None
 
-    timestamp: datetime = dataclass_field(default_factory=datetime.utcnow)
+    timestamp: datetime = dataclass_field(default_factory=clock.utcnow)
     df_validated: Any = None
 
     generated_sql: Optional[str] = None

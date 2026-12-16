@@ -30,6 +30,15 @@ def today() -> datetime.date:
     return datetime.date.today()
 
 
+def utcnow() -> datetime.datetime:
+    """Return the current UTC time as a naive ``datetime``.
+
+    Drop-in replacement for the deprecated naive UTC constructor: same value
+    and same (naive) type, so serialized output is unchanged.
+    """
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
 def set_today(value: DateLike | None) -> None:
     """Freeze ``today()`` to ``value`` (ISO string, date or datetime); ``None`` unfreezes."""
     global _frozen

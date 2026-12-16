@@ -4,7 +4,7 @@ Translates Sumeh results into OpenMetadata schema.
 Zero I/O. Zero Side Effects.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from sumeh.core.base.protocols import IExporter
@@ -23,7 +23,7 @@ class OpenMetadataExport(IExporter):
         """
         Returns a formatted dictionary for the /tableProfile endpoint.
         """
-        ts = int(datetime.utcnow().timestamp() * 1000)
+        ts = int(datetime.now(timezone.utc).timestamp() * 1000)
         table_stats = profile_data.get("table_stats", {})
         col_stats = profile_data.get("column_profiles", {})
 
@@ -79,7 +79,7 @@ class OpenMetadataExport(IExporter):
             {
                 "test_case_fqn": f"{self.table_fqn}.{self._test_name(res)}",
                 "payload": {
-                    "timestamp": int(datetime.utcnow().timestamp() * 1000),
+                    "timestamp": int(datetime.now(timezone.utc).timestamp() * 1000),
                     "testCaseStatus": self._map_status(res.status.value),
                     "result": self._result_text(res),
                 },

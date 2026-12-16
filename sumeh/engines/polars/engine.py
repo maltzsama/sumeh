@@ -5,11 +5,12 @@ Uses Bulk Error Aggregation to avoid loop overhead and schema mismatches.
 """
 
 import time
-from datetime import datetime
-from typing import List, Dict, Any
+from typing import Dict, List
 
+import numpy as np
 import polars as pl
 
+from sumeh.core import clock
 from sumeh.core.models.validation import (
     ValidationReport,
     ValidationResult,
@@ -38,7 +39,7 @@ def validate(
     df: pl.DataFrame, rules: List[RuleDefinition], baseline_provider=None
 ) -> ValidationReport:
     start_time = time.time()
-    timestamp = datetime.utcnow().isoformat()
+    timestamp = clock.utcnow().isoformat()
 
     # 1. Add a private temporary row index for the join (never a user column)
     row_idx = "__sumeh_row_idx__"
@@ -57,58 +58,64 @@ def validate(
         row_results = _validate_row_level(df, row_rules)
         results.extend(row_results)
 
-    # 3. Bulk Error Collection (The "Senior" Way)
-    all_errors: List[Dict[str, Any]] = []
+    # 3. Vectorized error collection. One template row per failing rule and
+    # one (row id, rule position) pair per violation, all built with numpy;
+    # the template is expanded by a single gather, so no Python dict is
+    # created per violating row.
+    fields = [pl.Field(k, v) for k, v in ERROR_SCHEMA.items()]
+    error_list_dtype = pl.List(pl.Struct(fields))
 
+    templates: List[Dict[str, str]] = []
+    id_chunks: List[np.ndarray] = []
+    pos_chunks: List[np.ndarray] = []
     for result in row_results:
         if result.status == ValidationStatus.FAIL and result.violating_row_ids:
-            # Create the error payload structure (normalized)
-            base_payload = {
-                "rule_id": str(result.rule_id),
-                "check_type": str(result.check_type),
-                "field": str(result.field),
-                "category": str(result.category),
-                "expected": str(result.expected_value),
-                "actual": str(result.actual_value),
-                "message": str(result.message),
-                "timestamp": timestamp,
-            }
-
-            # Expand to one record per violating row
-            for rid in result.violating_row_ids:
-                record = base_payload.copy()
-                record[row_idx] = rid
-                all_errors.append(record)
+            ids = np.asarray(result.violating_row_ids, dtype=np.int64)
+            ids = ids[ids >= 0].astype(np.uint32)
+            id_chunks.append(ids)
+            pos_chunks.append(np.full(len(ids), len(templates), dtype=np.uint32))
+            templates.append(
+                {
+                    "rule_id": str(result.rule_id),
+                    "check_type": str(result.check_type),
+                    "field": str(result.field),
+                    "category": str(result.category),
+                    "expected": str(result.expected_value),
+                    "actual": str(result.actual_value),
+                    "message": str(result.message),
+                    "timestamp": timestamp,
+                }
+            )
 
     # 4. Join Errors back to DataFrame
-    if all_errors:
-        # Schema for creation includes the temporary row index
-        creation_schema = {row_idx: pl.UInt32, **ERROR_SCHEMA}
-
-        errors_df = pl.from_dicts(all_errors, schema=creation_schema)
-
-        # 4b. Group by row_id and collect into List[Struct]
-        struct_cols = list(ERROR_SCHEMA.keys())
-
-        errors_agg = errors_df.group_by(row_idx).agg(
-            pl.struct(struct_cols).alias("_dq_errors")
+    if templates:
+        template_col = pl.DataFrame(templates, schema=ERROR_SCHEMA).to_struct(
+            "_dq_errors"
+        )
+        errors_df = pl.DataFrame(
+            {
+                row_idx: np.concatenate(id_chunks),
+                "__pos__": np.concatenate(pos_chunks),
+            }
+        )
+        errors_df = errors_df.with_columns(
+            template_col.gather(errors_df["__pos__"]).alias("_dq_errors")
         )
 
-        # 4c. Join back to main DF
+        # Order within a row follows rule order: violations were appended
+        # rule by rule and group_by(maintain_order=True) keeps that order.
+        errors_agg = errors_df.group_by(row_idx, maintain_order=True).agg(
+            pl.col("_dq_errors")
+        )
+
         df = df.join(errors_agg, on=row_idx, how="left")
 
-        # 4d. Fill nulls safely
-        dq_errors_dtype = errors_agg.schema["_dq_errors"]
+        # Rows without violations get an empty list
         df = df.with_columns(
-            pl.col("_dq_errors").fill_null(pl.lit([], dtype=dq_errors_dtype))
+            pl.col("_dq_errors").fill_null(pl.lit([], dtype=error_list_dtype))
         )
-
     else:
         # No errors found at all, create empty column with correct type
-        # Construct Struct Dtype from ERROR_SCHEMA
-        fields = [pl.Field(k, v) for k, v in ERROR_SCHEMA.items()]
-        error_list_dtype = pl.List(pl.Struct(fields))
-
         df = df.with_columns(pl.lit([], dtype=error_list_dtype).alias("_dq_errors"))
 
     # Table validations
