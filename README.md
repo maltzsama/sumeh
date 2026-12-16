@@ -1118,7 +1118,16 @@ To add a new rule:
 
 Examples in `README.md` and `docs/quickstart.md` are run by `tests/docs/test_readme_examples.py`. A ```` ```python ```` block that cannot run in CI (cloud credentials, a cluster, files that do not exist) must be preceded by a `<!-- skip-test: reason -->` line; it is then only compiled and its `sumeh.<engine>.validate(...)` keyword arguments are checked against the real signature.
 
-Releases are automated via semantic-release. Merging to `main` with a conventional commit triggers versioning, changelog generation, and PyPI publishing via Trusted Publishers.
+### Releasing
+
+Releases are managed by [release-please](https://github.com/googleapis/release-please) and only happen when a maintainer decides to ship:
+
+1. Merges to `main` do not release anything. They only create or update a pull request titled `chore(main): release X.Y.Z`, which bumps `pyproject.toml` and `sumeh/__init__.py` and updates `CHANGELOG.md`.
+2. Merging that release PR creates the `vX.Y.Z` tag and GitHub release, and the `Release` workflow then uploads the build to PyPI via Trusted Publishing.
+3. Commit messages must follow [Conventional Commits](https://www.conventionalcommits.org/): `fix:` gives a patch bump, `feat:` a minor bump, and `feat!:` or a `BREAKING CHANGE:` footer a major bump. `docs:`, `chore:`, `ci:`, `build:`, `refactor:`, `style:` and `test:` do not trigger a release on their own.
+4. To force a specific version, add a `Release-As: x.y.z` footer to a commit on `main`.
+
+One-time repository setup: enable "Allow GitHub Actions to create and approve pull requests" under Settings > Actions > General, or add a `RELEASE_PLEASE_TOKEN` secret (a PAT or GitHub App token). The token is preferred because pull requests opened with the default `GITHUB_TOKEN` do not trigger CI workflows, so checks would not run on the release PR.
 
 ---
 
