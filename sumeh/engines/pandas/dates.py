@@ -72,11 +72,11 @@ def date_fail_mask(
     elif check_type == "is_date_between":
         ok = (days >= pd.Timestamp(bound[0])) & (days <= pd.Timestamp(bound[1]))
     elif check_type == "is_on_weekday":
-        ok = days.dt.weekday < 5
+        ok = days.dt.day_of_week < 5
     elif check_type == "is_on_weekend":
-        ok = days.dt.weekday >= 5
+        ok = days.dt.day_of_week >= 5
     elif check_type in WEEKDAY_NUMBERS:
-        ok = days.dt.weekday == WEEKDAY_NUMBERS[check_type]
+        ok = days.dt.day_of_week == WEEKDAY_NUMBERS[check_type]
     else:
         raise ValueError(f"Unknown date check: {check_type}")
     return invalid | (days.notna() & ~ok)
