@@ -1,0 +1,719 @@
+{
+ "bad_errors": {
+  "2": [
+   "is_primary_key:key:b29f9ae3",
+   "is_unique:key:6d73fd07"
+  ],
+  "3": [
+   "are_complete:id,name:d58b3718",
+   "has_pattern:email:a5bf3811",
+   "is_complete:score:ef2b2dac",
+   "is_legit:name:385e208a",
+   "is_primary_key:key:b29f9ae3",
+   "is_unique:key:6d73fd07"
+  ],
+  "4": [
+   "is_date_between:dt:207329e3"
+  ],
+  "5": [
+   "is_date_between:dt:207329e3",
+   "is_primary_key:key:b29f9ae3"
+  ],
+  "6": [
+   "is_contained_in:tag:a33dfcaa",
+   "is_date_between:dt:207329e3",
+   "is_legit:name:385e208a",
+   "is_primary_key:key:b29f9ae3"
+  ]
+ },
+ "bad_ids": [
+  2,
+  3,
+  4,
+  5,
+  6
+ ],
+ "good_ids": [
+  1,
+  7
+ ],
+ "results": [
+  {
+   "actual": 1.0,
+   "check_type": "is_complete",
+   "expected": 1.0,
+   "field": "id",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "null_count": 0,
+    "total_count": 7
+   },
+   "pass_rate": 1.0,
+   "rule_id": "is_complete:id:551b53ad",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_complete",
+   "expected": 0.5,
+   "field": "name",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "null_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_complete:name:59f514da",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_complete",
+   "expected": 1.0,
+   "field": "score",
+   "level": "ValidationLevel.ROW",
+   "message": "1 null value(s) found",
+   "metadata": {
+    "null_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_complete:score:ef2b2dac",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "are_complete",
+   "expected": 0.9,
+   "field": "id,name",
+   "level": "ValidationLevel.ROW",
+   "message": "1 row(s) incomplete",
+   "metadata": {
+    "fields": [
+     "id",
+     "name"
+    ],
+    "incomplete_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "are_complete:id,name:d58b3718",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 1.0,
+   "check_type": "is_unique",
+   "expected": 1.0,
+   "field": "id",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "duplicate_count": 0,
+    "total_count": 7
+   },
+   "pass_rate": 1.0,
+   "rule_id": "is_unique:id:b56520a2",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.7142857142857143,
+   "check_type": "is_unique",
+   "expected": 1.0,
+   "field": "key",
+   "level": "ValidationLevel.ROW",
+   "message": "2 duplicate value(s) found",
+   "metadata": {
+    "duplicate_count": 2,
+    "total_count": 7
+   },
+   "pass_rate": 0.7142857142857143,
+   "rule_id": "is_unique:key:6d73fd07",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.42857142857142855,
+   "check_type": "is_primary_key",
+   "expected": 0.5,
+   "field": "key",
+   "level": "ValidationLevel.ROW",
+   "message": "4 duplicate value(s) found",
+   "metadata": {
+    "duplicate_count": 4,
+    "total_count": 7
+   },
+   "pass_rate": 0.42857142857142855,
+   "rule_id": "is_primary_key:key:b29f9ae3",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 1.0,
+   "check_type": "are_unique",
+   "expected": 1.0,
+   "field": "['key', 'grp']",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "duplicate_count": 0,
+    "fields": [
+     "key",
+     "grp"
+    ],
+    "total_count": 7
+   },
+   "pass_rate": 1.0,
+   "rule_id": "are_unique:key,grp:fd875f1f",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.5714285714285714,
+   "check_type": "is_composite_key",
+   "expected": 0.5,
+   "field": "['key', 'grp']",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "duplicate_count": 3,
+    "fields": [
+     "key",
+     "grp"
+    ],
+    "total_count": 7
+   },
+   "pass_rate": 0.5714285714285714,
+   "rule_id": "is_composite_key:key,grp:1de79ed4",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.2857142857142857,
+   "check_type": "is_equal",
+   "expected": 0.1,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 5,
+    "threshold": 30,
+    "total_count": 7
+   },
+   "pass_rate": 0.2857142857142857,
+   "rule_id": "is_equal:age:f312ce54",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_greater_than",
+   "expected": 0.8,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 1,
+    "threshold": 18,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_greater_than:age:a949346f",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 1.0,
+   "check_type": "is_less_or_equal_than",
+   "expected": 1.0,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 0,
+    "threshold": 50,
+    "total_count": 7
+   },
+   "pass_rate": 1.0,
+   "rule_id": "is_less_or_equal_than:age:d97f6f27",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 1.0,
+   "check_type": "is_positive",
+   "expected": 1.0,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 0,
+    "threshold": null,
+    "total_count": 7
+   },
+   "pass_rate": 1.0,
+   "rule_id": "is_positive:age:ae503c12",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.14285714285714285,
+   "check_type": "is_negative",
+   "expected": 0.0,
+   "field": "score",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 6,
+    "threshold": null,
+    "total_count": 7
+   },
+   "pass_rate": 0.14285714285714285,
+   "rule_id": "is_negative:score:4e64a00a",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_between",
+   "expected": 0.7,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 1,
+    "max": 60,
+    "min": 18,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_between:age:be25a69a",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_equal_than",
+   "expected": 0.3,
+   "field": "id",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "compared_to": "key",
+    "fail_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_equal_than:id:db49c6db",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "is_contained_in",
+   "expected": 1.0,
+   "field": "tag",
+   "level": "ValidationLevel.ROW",
+   "message": "1 row(s) failed validation",
+   "metadata": {
+    "allowed_values": [
+     "A",
+     "B",
+     "C"
+    ],
+    "fail_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "is_contained_in:tag:a33dfcaa",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "not_in",
+   "expected": 0.8,
+   "field": "tag",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "allowed_values": [
+     "Z"
+    ],
+    "fail_count": 1,
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "not_in:tag:f07bbef6",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.8571428571428571,
+   "check_type": "has_pattern",
+   "expected": 1.0,
+   "field": "email",
+   "level": "ValidationLevel.ROW",
+   "message": "1 row(s) failed validation",
+   "metadata": {
+    "fail_count": 1,
+    "pattern": "^[^@]+@x\\.com$",
+    "total_count": 7
+   },
+   "pass_rate": 0.8571428571428571,
+   "rule_id": "has_pattern:email:a5bf3811",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.7142857142857143,
+   "check_type": "is_legit",
+   "expected": 0.8,
+   "field": "name",
+   "level": "ValidationLevel.ROW",
+   "message": "2 row(s) failed validation",
+   "metadata": {
+    "fail_count": 2,
+    "total_count": 7
+   },
+   "pass_rate": 0.7142857142857143,
+   "rule_id": "is_legit:name:385e208a",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.2857142857142857,
+   "check_type": "is_today",
+   "expected": 0.0,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 5,
+    "total_count": 7
+   },
+   "pass_rate": 0.2857142857142857,
+   "rule_id": "is_today:dt:c77556ca",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.2857142857142857,
+   "check_type": "is_yesterday",
+   "expected": 0.0,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 5,
+    "total_count": 7
+   },
+   "pass_rate": 0.2857142857142857,
+   "rule_id": "is_yesterday:dt:de6b5748",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.42857142857142855,
+   "check_type": "is_past_date",
+   "expected": 0.3,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 4,
+    "total_count": 7
+   },
+   "pass_rate": 0.42857142857142855,
+   "rule_id": "is_past_date:dt:3735faf0",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.42857142857142855,
+   "check_type": "is_future_date",
+   "expected": 0.3,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 4,
+    "total_count": 7
+   },
+   "pass_rate": 0.42857142857142855,
+   "rule_id": "is_future_date:dt:7c1f8ce7",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.5714285714285714,
+   "check_type": "is_date_between",
+   "expected": 1.0,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": "3 row(s) failed validation",
+   "metadata": {
+    "end": "2025-06-30",
+    "fail_count": 3,
+    "start": "2025-06-01",
+    "total_count": 7
+   },
+   "pass_rate": 0.5714285714285714,
+   "rule_id": "is_date_between:dt:207329e3",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 0.7142857142857143,
+   "check_type": "is_date_after",
+   "expected": 0.5,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 2,
+    "target": "2025-01-01",
+    "total_count": 7
+   },
+   "pass_rate": 0.7142857142857143,
+   "rule_id": "is_date_after:dt:cbe4706c",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.7142857142857143,
+   "check_type": "is_on_weekday",
+   "expected": 0.5,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 2,
+    "total_count": 7
+   },
+   "pass_rate": 0.7142857142857143,
+   "rule_id": "is_on_weekday:dt:ff9509cb",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 0.2857142857142857,
+   "check_type": "is_on_saturday",
+   "expected": 0.1,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": null,
+   "metadata": {
+    "fail_count": 5,
+    "total_count": 7
+   },
+   "pass_rate": 0.2857142857142857,
+   "rule_id": "is_on_saturday:dt:5e611f30",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 17.0,
+   "check_type": "has_min",
+   "expected": 17,
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": null,
+   "metadata": {
+    "metric": "has_min",
+    "tolerance": 0.0,
+    "value": 17.0
+   },
+   "pass_rate": 1.0,
+   "rule_id": "has_min:age:3a4b63d3",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 50.0,
+   "check_type": "has_max",
+   "expected": 51,
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": null,
+   "metadata": {
+    "metric": "has_max",
+    "tolerance": 0.05,
+    "value": 50.0
+   },
+   "pass_rate": 1.0,
+   "rule_id": "has_max:age:3016d597",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 197.0,
+   "check_type": "has_sum",
+   "expected": 100,
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": "Expected 100, got 197.0 (tolerance 0.0)",
+   "metadata": {
+    "metric": "has_sum",
+    "tolerance": 0.0,
+    "value": 197.0
+   },
+   "pass_rate": 0.0,
+   "rule_id": "has_sum:age:44db8b8a",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": 32.833333333333336,
+   "check_type": "has_mean",
+   "expected": 32,
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": null,
+   "metadata": {
+    "metric": "has_mean",
+    "tolerance": 0.1,
+    "value": 32.833333333333336
+   },
+   "pass_rate": 1.0,
+   "rule_id": "has_mean:age:11b9362b",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 11.583033569262703,
+   "check_type": "has_std",
+   "expected": 10.0,
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": null,
+   "metadata": {
+    "metric": "has_std",
+    "tolerance": 0.5,
+    "value": 11.583033569262703
+   },
+   "pass_rate": 1.0,
+   "rule_id": "has_std:age:9d5ebaad",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": 4.0,
+   "check_type": "has_cardinality",
+   "expected": 4,
+   "field": "tag",
+   "level": "ValidationLevel.TABLE",
+   "message": null,
+   "metadata": {
+    "metric": "has_cardinality",
+    "tolerance": 0.0,
+    "value": 4.0
+   },
+   "pass_rate": 1.0,
+   "rule_id": "has_cardinality:tag:336acb45",
+   "status": "ValidationStatus.PASS"
+  },
+  {
+   "actual": null,
+   "check_type": "has_sum",
+   "expected": 22.5,
+   "field": "score",
+   "level": "ValidationLevel.TABLE",
+   "message": "Expected 22.5, got NULL/NaN (no value computed)",
+   "metadata": {
+    "metric": "has_sum",
+    "tolerance": 0.0,
+    "value": NaN
+   },
+   "pass_rate": 0.0,
+   "rule_id": "has_sum:score:e7001a05",
+   "status": "ValidationStatus.FAIL"
+  },
+  {
+   "actual": null,
+   "check_type": "is_complete",
+   "expected": null,
+   "field": "id",
+   "level": "ValidationLevel.ROW",
+   "message": "Skipped: execute=False",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_complete:id:551b53ad",
+   "status": "ValidationStatus.SKIPPED"
+  },
+  {
+   "actual": null,
+   "check_type": "is_complete",
+   "expected": null,
+   "field": "id",
+   "level": "ValidationLevel.ROW",
+   "message": "per-rule filter is only supported by SQL engines",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_complete:id:93fa1fc4",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "is_complete",
+   "expected": null,
+   "field": "missing_col",
+   "level": "ValidationLevel.ROW",
+   "message": "Not implemented: \"Field 'missing_col' not found\"",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_complete:missing_col:e614bb9d",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "has_max",
+   "expected": null,
+   "field": "missing_col",
+   "level": "ValidationLevel.TABLE",
+   "message": "Not implemented: \"Field 'missing_col' not found\"",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "has_max:missing_col:4b52a630",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "is_between",
+   "expected": null,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": "Error: is_between requires value=[min, max]",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_between:age:20735f6e",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "has_pattern",
+   "expected": null,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": "Error: Pattern required",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "has_pattern:age:9af625ec",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "is_date_after",
+   "expected": null,
+   "field": "dt",
+   "level": "ValidationLevel.ROW",
+   "message": "Error: Invalid date 'not-a-date': expected a date, a datetime or an ISO string (YYYY-MM-DD, optionally followed by 'T' or a space and a time)",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_date_after:dt:f0e61e65",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": null,
+   "check_type": "is_contained_in",
+   "expected": null,
+   "field": "age",
+   "level": "ValidationLevel.ROW",
+   "message": "Error: Membership requires list of values",
+   "metadata": {},
+   "pass_rate": null,
+   "rule_id": "is_contained_in:age:fa995493",
+   "status": "ValidationStatus.ERROR"
+  },
+  {
+   "actual": 32.833333333333336,
+   "check_type": "has_mean",
+   "expected": "x",
+   "field": "age",
+   "level": "ValidationLevel.TABLE",
+   "message": "Expected value must be a finite number for has_mean, got 'x'",
+   "metadata": {
+    "metric": "has_mean",
+    "tolerance": null,
+    "value": 32.833333333333336
+   },
+   "pass_rate": 0.0,
+   "rule_id": "has_mean:age:cfee73bc",
+   "status": "ValidationStatus.ERROR"
+  }
+ ],
+ "total_rows": 7
+}

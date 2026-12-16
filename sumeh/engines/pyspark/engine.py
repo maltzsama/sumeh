@@ -6,7 +6,7 @@ Zero UDFs. Pure Column API. Scales to Petabytes.
 
 import time
 from datetime import datetime, timezone
-from typing import List
+from typing import Any, Dict, List, Optional
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -34,6 +34,11 @@ def validate(
     """
     Validate PySpark DataFrame using Bifurcation Pattern.
 
+    Every rule metric that is an aggregate over the input, plus the total row
+    count, is computed in ONE ``df.agg(...)`` job. Uniqueness rules need a
+    ``groupBy`` and run one extra job per distinct key set. See
+    :func:`_evaluate`.
+
     Returns ValidationReport with ValidatedSparkDataFrame wrapper.
 
     Example:
@@ -51,21 +56,18 @@ def validate(
     runnable, skipped = split_skipped(rules)
     row_rules, table_rules, order = partition_by_level(runnable)
 
-    results = []
+    # Metrics never depend on ``_dq_errors``, so they are all computed on the
+    # input DataFrame in a single pass.
+    row_results, table_results, total_rows = _evaluate(df, row_rules, table_rules)
 
-    # Row-level validations
+    results = [*row_results, *table_results]
+
     if row_rules:
-        row_results = _validate_row_level(df, row_rules)
-        results.extend(row_results)
         df = df.withColumn(
             "_dq_errors", _build_errors_column(df, row_rules, row_results)
         )
     else:
         df = df.withColumn("_dq_errors", F.array().cast(ArrayType(_error_schema())))
-
-    # Table-level validations
-    if table_rules:
-        results.extend(_validate_table_level(df, table_rules, baseline_provider))
 
     results = merge_results(len(rules), results, skipped, order)
 
@@ -76,131 +78,167 @@ def validate(
 
     return ValidationReport(
         results=results,
-        total_rows=df.count(),  # Triggers action
+        total_rows=total_rows,
         execution_time_ms=execution_time_ms,
         engine="pyspark",
         df_validated=validated_wrapper,
     )
 
 
-def _validate_row_level(
-    df: DataFrame, rules: List[RuleDefinition]
-) -> List[ValidationResult]:
-    """Execute row-level validations using Column API."""
-    results = []
+class _Entry:
+    """One runnable rule on its way to a ValidationResult."""
 
-    for rule in rules:
-        skip_reason = rule.get_skip_reason("ROW", "pyspark")
-        if skip_reason:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.ROW,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Skipped: {skip_reason}",
-                )
+    __slots__ = ("rule", "level", "analyzer", "exprs", "key", "result")
+
+    def __init__(self, rule: RuleDefinition, level: ValidationLevel):
+        self.rule = rule
+        self.level = level
+        self.analyzer: Any = None
+        self.exprs: Dict[str, Column] = {}
+        self.key: Optional[tuple] = None  # uniqueness: key fields (groupBy job)
+        self.result: Optional[ValidationResult] = None
+
+
+def _error_result(
+    rule: RuleDefinition, level: ValidationLevel, exc: Exception
+) -> ValidationResult:
+    prefix = "Not implemented" if isinstance(exc, KeyError) else "Error"
+    return _status_result(rule, level, f"{prefix}: {str(exc)}")
+
+
+def _status_result(
+    rule: RuleDefinition, level: ValidationLevel, message: str
+) -> ValidationResult:
+    return ValidationResult(
+        rule_id=rule.id or "",
+        level=level,
+        category=rule.category or "unknown",
+        check_type=rule.check_type,
+        field=str(rule.field),
+        status=ValidationStatus.ERROR,
+        message=message,
+    )
+
+
+def _plan(df: DataFrame, rule: RuleDefinition, target: str) -> _Entry:
+    level = ValidationLevel.ROW if target == "ROW" else ValidationLevel.TABLE
+    entry = _Entry(rule, level)
+
+    skip_reason = rule.get_skip_reason(target, "pyspark")
+    if skip_reason:
+        entry.result = _status_result(rule, level, f"Skipped: {skip_reason}")
+        return entry
+
+    # Building the expression is per-rule: a rule that cannot be built becomes
+    # an ERROR result and does not affect the others.
+    try:
+        entry.analyzer = get_analyzer(rule.check_type)
+        if getattr(entry.analyzer, "needs_group", False):
+            entry.key = entry.analyzer.key_fields(df, rule)
+        else:
+            entry.exprs = entry.analyzer.aggregates(df, rule)
+    except Exception as e:
+        entry.result = _error_result(rule, level, e)
+    return entry
+
+
+def _finish(entry: _Entry, build_metric) -> None:
+    """Turn a metric into the rule's ValidationResult (errors isolated)."""
+    try:
+        metric = build_metric()
+        entry.result = get_constraint(entry.rule.check_type).check(metric, entry.rule)
+    except Exception as e:
+        entry.result = _error_result(entry.rule, entry.level, e)
+
+
+def _aggregate_row(df: DataFrame, entries: List[_Entry]):
+    """Run ONE df.agg for ``entries`` (+ total count); returns the single row."""
+    columns = [F.count(F.lit(1)).alias("__sumeh_total")]
+    for i, entry in enumerate(entries):
+        for name, expr in entry.exprs.items():
+            columns.append(expr.alias(f"__sumeh_{i}_{name}"))
+    return df.agg(*columns).collect()[0]
+
+
+def _evaluate(
+    df: DataFrame,
+    row_rules: List[RuleDefinition],
+    table_rules: List[RuleDefinition],
+):
+    """
+    Compute every rule's result with as few Spark jobs as possible.
+
+    * One job: ``df.agg(...)`` with the total row count and the aggregate
+      expression of every rule whose metric is an aggregate over the input
+      (completeness, value predicates through ``fail_condition``, pattern, date,
+      membership, comparison, min/max/sum/mean/std and cardinality).
+    * One extra job per distinct key set for uniqueness rules
+      (``is_unique``, ``are_unique``, ``is_primary_key``, ``is_composite_key``):
+      they need a ``groupBy``, which cannot be part of the combined aggregation.
+      Rules on the same key set share the job.
+
+    If the combined aggregation fails when it runs, each rule is evaluated on
+    its own to find the culprit; only that rule becomes an ERROR.
+
+    Returns ``(row_results, table_results, total_rows)``, results in rule order.
+    """
+    entries = [_plan(df, r, "ROW") for r in row_rules] + [
+        _plan(df, r, "TABLE") for r in table_rules
+    ]
+    agg_entries = [e for e in entries if e.result is None and e.key is None]
+
+    total: Optional[int] = None
+    try:
+        row = _aggregate_row(df, agg_entries)
+        total = row["__sumeh_total"]
+        for i, entry in enumerate(agg_entries):
+            values = {n: row[f"__sumeh_{i}_{n}"] for n in entry.exprs}
+            _finish(
+                entry,
+                lambda e=entry, v=values: e.analyzer.metric_from(e.rule, v, total),
             )
-            continue
+    except Exception:
+        # Isolate the failing rule(s): one job per rule, same expressions.
+        for entry in agg_entries:
+            try:
+                row = _aggregate_row(df, [entry])
+            except Exception as e:
+                entry.result = _error_result(entry.rule, entry.level, e)
+                continue
+            total = row["__sumeh_total"]
+            values = {n: row[f"__sumeh_0_{n}"] for n in entry.exprs}
+            _finish(
+                entry,
+                lambda e=entry, v=values, t=total: e.analyzer.metric_from(
+                    e.rule, v, t
+                ),
+            )
 
+    if total is None:
+        total = df.count()
+
+    groups: Dict[tuple, List[_Entry]] = {}
+    for entry in entries:
+        if entry.result is None and entry.key is not None:
+            groups.setdefault(entry.key, []).append(entry)
+    for fields, members in groups.items():
         try:
-            analyzer_class = get_analyzer(rule.check_type)
-            metric = analyzer_class.analyze(df, rule)
-
-            constraint_class = get_constraint(rule.check_type)
-            result = constraint_class.check(metric, rule)
-
-            results.append(result)
-
-        except KeyError as e:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.ROW,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Not implemented: {str(e)}",
-                )
-            )
-
+            counts = members[0].analyzer.group_counts(df, fields)
         except Exception as e:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.ROW,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Error: {str(e)}",
-                )
-            )
-
-    return results
-
-
-def _validate_table_level(
-    df: DataFrame, rules: List[RuleDefinition], baseline_provider
-) -> List[ValidationResult]:
-    """Execute table-level validations."""
-    results = []
-
-    for rule in rules:
-        skip_reason = rule.get_skip_reason("TABLE", "pyspark")
-        if skip_reason:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.TABLE,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Skipped: {skip_reason}",
-                )
-            )
+            for entry in members:
+                entry.result = _error_result(entry.rule, entry.level, e)
             continue
-
-        try:
-            analyzer_class = get_analyzer(rule.check_type)
-            metric = analyzer_class.analyze(df, rule)
-
-            constraint_class = get_constraint(rule.check_type)
-            result = constraint_class.check(metric, rule)
-
-            results.append(result)
-
-        except KeyError as e:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.TABLE,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Not implemented: {str(e)}",
-                )
+        for entry in members:
+            _finish(
+                entry,
+                lambda e=entry, c=counts: e.analyzer.metric_from_group(
+                    e.rule, c, total
+                ),
             )
 
-        except Exception as e:
-            results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.TABLE,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=str(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Error: {str(e)}",
-                )
-            )
-
-    return results
+    row_results = [e.result for e in entries[: len(row_rules)]]
+    table_results = [e.result for e in entries[len(row_rules) :]]
+    return row_results, table_results, total
 
 
 _ERROR_FIELDS = (

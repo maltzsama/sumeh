@@ -3,11 +3,20 @@ PySpark analyzers using Column API (zero UDFs) - COMPLETE.
 
 Pure JVM operations for maximum performance.
 All 48+ validation rules implemented.
+
+Every analyzer exposes its metric as Spark aggregate expressions
+(:meth:`RowAnalyzer.aggregates`, :meth:`AggregationAnalyzer.aggregates`) plus a
+function that builds the :class:`MetricResult` from the resulting row
+(``metric_from``). The engine puts the expressions of all rules into ONE
+``df.agg(...)``, so the input is scanned once however many rules there are.
+The one exception is uniqueness: it needs a ``groupBy`` on the key, so
+:class:`UniquenessAnalyzer` computes its metric with one extra job per
+distinct key set (shared by every rule on the same key).
 """
 
 import datetime
 from functools import reduce
-from typing import List, Union
+from typing import Any, Dict, List, Sequence, Union
 
 from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
@@ -88,18 +97,16 @@ class RowAnalyzer:
         return F.coalesce(cls.fail_condition(df, rule), F.lit(False))
 
     @classmethod
-    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        fail = cls.row_fail(df, rule).alias("__sumeh_fail")
-        result = (
-            df.select(fail)
-            .agg(
-                F.count(F.lit(1)).alias("total"),
-                F.sum(F.when(F.col("__sumeh_fail"), 1).otherwise(0)).alias("fails"),
-            )
-            .collect()[0]
-        )
-        total = result["total"]
-        fail_count = result["fails"] or 0
+    def aggregates(cls, df: DataFrame, rule: RuleDefinition) -> Dict[str, Column]:
+        """Aggregate expressions (name -> Column) whose row feeds ``metric_from``."""
+        fail = cls.row_fail(df, rule)
+        return {"fails": F.sum(F.when(fail, 1).otherwise(0))}
+
+    @classmethod
+    def metric_from(
+        cls, rule: RuleDefinition, values: Dict[str, Any], total: int
+    ) -> MetricResult:
+        fail_count = values["fails"] or 0
         pass_rate = (total - fail_count) / total if total > 0 else 1.0
 
         metadata = {cls.count_key: fail_count, "total_count": total}
@@ -112,6 +119,23 @@ class RowAnalyzer:
             affected_row_ids=[],
             metadata=metadata,
         )
+
+    @classmethod
+    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        """Standalone evaluation (one job); the engine batches rules instead."""
+        return analyze_one(df, rule, cls)
+
+
+def analyze_one(df: DataFrame, rule: RuleDefinition, analyzer) -> MetricResult:
+    """Evaluate a single rule with its own ``df.agg`` (total count included)."""
+    exprs = analyzer.aggregates(df, rule)
+    names = list(exprs)
+    row = df.agg(
+        F.count(F.lit(1)).alias("__total"),
+        *[exprs[n].alias(f"__v{i}") for i, n in enumerate(names)],
+    ).collect()[0]
+    values = {n: row[f"__v{i}"] for i, n in enumerate(names)}
+    return analyzer.metric_from(rule, values, row["__total"])
 
 
 # COMPLETENESS ANALYZERS
@@ -148,8 +172,28 @@ class MultiFieldCompletenessAnalyzer(RowAnalyzer):
 
 # UNIQUENESS ANALYZERS
 class UniquenessAnalyzer(RowAnalyzer):
+    """
+    Uniqueness is not an aggregate over single rows: the metric needs a
+    ``groupBy`` on the key. The engine therefore does not put it in the combined
+    ``df.agg``; it runs :meth:`group_counts` once per distinct key set, and
+    every rule on that key set (e.g. ``is_unique`` and ``is_primary_key`` on the
+    same column) shares that one job. ``fail_condition`` (a window count) is
+    still what flags rows for bifurcation.
+    """
+
     metric_type = "uniqueness"
     count_key = "duplicate_count"
+    needs_group = True
+
+    @classmethod
+    def key_fields(cls, df: DataFrame, rule: RuleDefinition) -> tuple:
+        fields = _fields_of(rule)
+        _require_columns(df, *fields)
+        return tuple(fields)
+
+    @classmethod
+    def aggregates(cls, df: DataFrame, rule: RuleDefinition) -> Dict[str, Column]:
+        raise NotImplementedError("uniqueness is computed with a groupBy job")
 
     @classmethod
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
@@ -163,6 +207,39 @@ class UniquenessAnalyzer(RowAnalyzer):
         if rule.check_type in ("is_primary_key", "is_composite_key"):
             return null_key | duplicated
         return ~null_key & duplicated
+
+    @classmethod
+    def group_counts(cls, df: DataFrame, fields: Sequence[str]) -> Dict[str, int]:
+        """One groupBy job: rows with a missing key, and rows sharing a key."""
+        null_key = reduce(lambda a, b: a | b, [_missing(df, f) for f in fields])
+        cnt = F.col("__sumeh_cnt")
+        row = (
+            df.groupBy(*fields)
+            .agg(F.count(F.lit(1)).alias("__sumeh_cnt"))
+            .agg(
+                F.sum(F.when(null_key, cnt).otherwise(0)).alias("null_rows"),
+                F.sum(F.when(~null_key & (cnt > 1), cnt).otherwise(0)).alias(
+                    "dup_rows"
+                ),
+            )
+            .collect()[0]
+        )
+        return {"null_rows": row["null_rows"] or 0, "dup_rows": row["dup_rows"] or 0}
+
+    @classmethod
+    def metric_from_group(
+        cls, rule: RuleDefinition, counts: Dict[str, int], total: int
+    ) -> MetricResult:
+        # Primary / composite keys also fail rows with a missing key part.
+        is_key = rule.check_type in ("is_primary_key", "is_composite_key")
+        fails = counts["dup_rows"] + (counts["null_rows"] if is_key else 0)
+        return cls.metric_from(rule, {"fails": fails}, total)
+
+    @classmethod
+    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        fields = cls.key_fields(df, rule)
+        counts = cls.group_counts(df, fields)
+        return cls.metric_from_group(rule, counts, df.count())
 
 
 class MultiFieldUniquenessAnalyzer(UniquenessAnalyzer):
@@ -409,8 +486,8 @@ class DateComparisonAnalyzer(RowAnalyzer):
 # TABLE-LEVEL AGGREGATION ANALYZERS
 class AggregationAnalyzer:
     @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        """Table-level aggregations."""
+    def aggregates(df: DataFrame, rule: RuleDefinition) -> Dict[str, Column]:
+        """Table-level aggregation as a Column, evaluated in the shared agg."""
         field = str(rule.field)
         check_type = rule.check_type
 
@@ -418,28 +495,36 @@ class AggregationAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         if check_type == "has_min":
-            actual = df.agg(F.min(field).alias("value")).collect()[0]["value"]
-        elif check_type == "has_max":
-            actual = df.agg(F.max(field).alias("value")).collect()[0]["value"]
-        elif check_type == "has_sum":
-            actual = df.agg(F.sum(field).alias("value")).collect()[0]["value"]
-        elif check_type == "has_mean":
-            actual = df.agg(F.mean(field).alias("value")).collect()[0]["value"]
-        elif check_type == "has_std":
-            actual = df.agg(F.stddev(field).alias("value")).collect()[0]["value"]
-        elif check_type == "has_cardinality":
-            actual = df.agg(F.countDistinct(field).alias("value")).collect()[0]["value"]
-        else:
-            raise ValueError(f"Unknown aggregation: {check_type}")
+            return {"value": F.min(field)}
+        if check_type == "has_max":
+            return {"value": F.max(field)}
+        if check_type == "has_sum":
+            return {"value": F.sum(field)}
+        if check_type == "has_mean":
+            return {"value": F.mean(field)}
+        if check_type == "has_std":
+            return {"value": F.stddev(field)}
+        if check_type == "has_cardinality":
+            return {"value": F.countDistinct(field)}
+        raise ValueError(f"Unknown aggregation: {check_type}")
 
+    @staticmethod
+    def metric_from(
+        rule: RuleDefinition, values: Dict[str, Any], total: int
+    ) -> MetricResult:
+        actual = values["value"]
         return MetricResult(
             metric_type="aggregation",
-            field=field,
+            field=str(rule.field),
             value=float(actual) if actual is not None else 0.0,
-            total_rows=df.count(),
+            total_rows=total,
             affected_row_ids=[],
             metadata={
-                "metric": check_type,
+                "metric": rule.check_type,
                 "value": float(actual) if actual is not None else 0.0,
             },
         )
+
+    @staticmethod
+    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        return analyze_one(df, rule, AggregationAnalyzer)
