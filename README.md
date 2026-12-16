@@ -1,4 +1,4 @@
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/downloads/)
+[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![Build Status](https://github.com/maltzsama/sumeh/workflows/Publish%20Python%20Package/badge.svg)](https://github.com/maltzsama/sumeh/actions)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg?logo=open-source-initiative&logoColor=white)](https://opensource.org/licenses/Apache-2.0)
 [![Coverage](https://codecov.io/gh/maltzsama/sumeh/branch/main/graph/badge.svg)](https://codecov.io/gh/maltzsama/sumeh)
@@ -208,7 +208,14 @@ pip install sumeh[polars,duckdb,bigquery]
 
 ```
 
-**Requirements:** Python 3.10+
+**Requirements:** Python 3.11+ (3.11, 3.12, 3.13, 3.14 and 3.15 are supported; 3.10 reached end of life and is no longer supported).
+
+**Engine availability on the newest Python versions.** Last verified by dependency resolution against wheels only:
+
+| Python | Engines |
+|--------|---------|
+| 3.11 - 3.14 | all extras install from wheels (`pyspark` and `pyflink` are source distributions) |
+| 3.15 | all extras install except `ray`, which has no cp315 wheels yet (the Ray engine tests are skipped when Ray is not installed). `lz4`, pulled in by the `dask` and `trino` extras, has no cp315 wheel and is built from source. |
 
 ---
 
