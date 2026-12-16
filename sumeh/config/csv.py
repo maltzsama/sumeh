@@ -45,12 +45,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
             # Same parser as RuleDefinition.from_dict (lists, numbers, dates)
             value = RuleDefinition._parse_value(row.get("value"))
 
-            # Parse threshold
-            threshold = row.get("threshold", "1.0")
-            try:
-                threshold = float(threshold) if threshold else 1.0
-            except Exception:
-                threshold = 1.0
+            threshold = RuleDefinition._parse_threshold(row.get("threshold"))
 
             # Parse tolerance (optional column; invalid raises ValueError)
             tolerance = RuleDefinition._parse_tolerance(row.get("tolerance"))

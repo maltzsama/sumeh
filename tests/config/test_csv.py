@@ -107,13 +107,13 @@ def test_load_value_as_string(tmp_path):
         tmp_path,
         """\
 field,check_type,value,threshold,level,category
-email,has_pattern,^[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}$,1.0,ROW,pattern
+email,has_pattern,"^[\\w.-]+@[\\w.-]+\\.[a-zA-Z]{2,}$",1.0,ROW,pattern
 """,
     )
     rules = load_rules_csv(csv)
 
     assert isinstance(rules[0].value, str)
-    assert "@" in rules[0].value
+    assert rules[0].value == r"^[\w.-]+@[\w.-]+\.[a-zA-Z]{2,}$"
 
 
 def test_load_empty_value_becomes_none(tmp_path):
@@ -132,30 +132,23 @@ email,is_complete,,1.0,ROW,completeness
 # load_rules_csv — threshold parsing
 
 
-def test_load_threshold_default_when_missing(tmp_path):
-    csv = write_csv(
-        tmp_path,
-        """\
-field,check_type,value,threshold,level,category
-email,is_complete,,,ROW,completeness
-""",
-    )
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("", 1.0), ("  ", 1.0), ("NaN", 1.0),
+                          ("0", 0.0), ("0.75", 0.75), ("1", 1.0)]
+)
+def test_load_threshold_default_and_range(tmp_path, raw, expected):
+    csv = write_csv(tmp_path, f"field,check_type,threshold\nemail,is_complete,{raw}\n")
     rules = load_rules_csv(csv)
 
-    assert rules[0].threshold == pytest.approx(1.0)
+    assert rules[0].threshold == pytest.approx(expected)
 
 
-def test_load_threshold_invalid_falls_back_to_default(tmp_path):
-    csv = write_csv(
-        tmp_path,
-        """\
-field,check_type,value,threshold,level,category
-email,is_complete,,not_a_float,ROW,completeness
-""",
-    )
-    rules = load_rules_csv(csv)
+@pytest.mark.parametrize("raw", ["not_a_float", "true", "-0.1", "1.1", "inf", "-inf"])
+def test_load_invalid_threshold_raises(tmp_path, raw):
+    csv = write_csv(tmp_path, f"field,check_type,threshold\nemail,is_complete,{raw}\n")
 
-    assert rules[0].threshold == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="threshold"):
+        load_rules_csv(csv)
 
 
 # load_rules_csv — level/category defaults

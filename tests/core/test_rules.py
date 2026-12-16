@@ -251,15 +251,26 @@ class TestRuleDefinitionFromDict:
         )
         assert rule.execute is False
 
-    def test_from_dict_invalid_threshold_defaults(self):
+    @pytest.mark.parametrize("value", ["not_a_number", True, False, -0.1, 1.1, "inf", "-inf"])
+    def test_from_dict_rejects_invalid_threshold(self, value):
+        with pytest.raises(ValueError, match="threshold"):
+            RuleDefinition.from_dict(
+                {"field": "email", "check_type": "is_complete", "threshold": value}
+            )
+
+    @pytest.mark.parametrize("value", [None, "", "  ", float("nan"), "NaN"])
+    def test_from_dict_defaults_missing_threshold(self, value):
         rule = RuleDefinition.from_dict(
-            {
-                "field": "email",
-                "check_type": "is_complete",
-                "threshold": "not_a_number",
-            }
+            {"field": "email", "check_type": "is_complete", "threshold": value}
         )
-        assert rule.threshold == pytest.approx(1.0)
+        assert rule.threshold == 1.0
+
+    @pytest.mark.parametrize("value", [0, "0.75", 1])
+    def test_from_dict_threshold_range(self, value):
+        rule = RuleDefinition.from_dict(
+            {"field": "email", "check_type": "is_complete", "threshold": value}
+        )
+        assert rule.threshold == float(value)
 
     def test_from_dict_list_value_parsed(self):
         rule = RuleDefinition.from_dict(
