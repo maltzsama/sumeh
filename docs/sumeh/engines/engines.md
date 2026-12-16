@@ -11,7 +11,7 @@ Engines are adapters that allow Sumeh to work with different DataFrame and SQL i
 In v2.0, Sumeh uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
 
 ```python
-from sumeh import pandas, polars, duckdb
+from sumeh import pandas
 from sumeh.core.rules.rule_definition import RuleDefinition
 import pandas as pd
 
