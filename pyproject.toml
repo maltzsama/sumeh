@@ -50,7 +50,7 @@ snowflake = ["snowflake-connector-python>=4.3.0,<5"]
 redshift  = ["redshift-connector>=2.1.12,<3"]
 trino     = ["trino>=0.337.0,<1"]
 doris     = ["pydoris>=1.1.0,<2"]
-dev       = ["pytest>=8", "pytest-cov>=4.1", "ruff>=0.1", "mypy>=1", "coverage>=7", "python-semantic-release>=10.4"]
+dev       = ["pytest>=8", "pytest-cov>=4.1", "ruff>=0.1", "mypy>=1", "coverage>=7"]
 
 [project.urls]
 Homepage      = "https://github.com/maltzsama/sumeh"
@@ -75,20 +75,6 @@ dependencies = ["apache-flink>=2.0.0,<3", "sumeh"]
 
 [tool.hatch.envs.dask]
 dependencies = ["dask[complete]>=2025.10.0,<2026", "sumeh"]
-
-[tool.semantic_release]
-version_toml = ["pyproject.toml:project.version"]
-version_variables = ["sumeh/__init__.py:__version__"]
-prerelease_token = "rc"
-
-[tool.semantic_release.branches.main]
-match = "(main|master)"
-prerelease = false
-
-[tool.semantic_release.branches.release]
-match = "^release/.+"
-prerelease = true
-prerelease_token = "rc"
 
 [tool.mypy]
 python_version = "3.10"
