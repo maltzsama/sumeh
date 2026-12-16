@@ -42,19 +42,10 @@ jobs:
   test:
     name: Test Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.experimental || false }}
 
     strategy:
       matrix:
-        python-version: ['3.11', '3.12', '3.13', '3.14']
-        only-binary: [':all:']
-        include:
-          # 3.15 is a pre-release: pandas (a core dependency) and several
-          # extras have no cp315 wheels yet, so they are built from source and
-          # failures here do not block the PR.
-          - python-version: '3.15'
-            only-binary: ':none:'
-            experimental: true
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,13 +56,13 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
-          allow-prereleases: true
           cache: pip
           cache-dependency-path: requirements/*.txt
 
+      # lz4 has no cp315 wheels yet, so it is built from source on 3.15.
       - name: Install dependencies
         run: |
-          python -m pip install --require-hashes --only-binary ${{ matrix.only-binary }} --no-binary mysqlclient -r requirements/ci-${{ matrix.python-version }}.txt
+          python -m pip install --require-hashes --only-binary :all: --no-binary ${{ matrix.python-version == '3.15' && 'mysqlclient,lz4' || 'mysqlclient' }} -r requirements/ci-${{ matrix.python-version }}.txt
           python -m pip install --no-deps -e .
 
       - name: Run tests with coverage
@@ -108,7 +99,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pyspark: ['3.5', '4']
+        include:
+          # The PySpark 3.5 lockfile is resolved for 3.11 (3.5 needs distutils,
+          # removed in 3.12 and later); PySpark 4 runs on 3.13.
+          - pyspark: '3.5'
+            python-version: '3.11'
+          - pyspark: '4'
+            python-version: '3.13'
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,10 +116,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Python 3.13
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements/*.txt
 
@@ -134,9 +131,31 @@ jobs:
       - name: Run PySpark tests
         run: pytest tests/engines/test_pyspark.py -v
 
+  min-versions:
+    name: Minimum versions
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary :all: --no-binary mysqlclient -r requirements/ci-min.txt
+          python -m pip install --no-deps -e .
+
+      - name: Run tests
+        run: pytest tests/
+
   ci-ok:
     name: CI OK
-    needs: [lint, test, pyspark]
+    needs: [lint, test, pyspark, min-versions]
     if: always()
     runs-on: ubuntu-latest
 
