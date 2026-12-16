@@ -429,3 +429,57 @@ class TestAnsiMode:
         finally:
             spark.conf.set("spark.sql.ansi.enabled", previous)
         assert report.results[0].status == ValidationStatus.FAIL
+
+
+# ---------------------------------------------------------------------------
+# Check types advertised in manifest.json
+# ---------------------------------------------------------------------------
+
+from advertised_cases import (  # noqa: E402
+    CASES,
+    DATA,
+    FRAME,
+    SPARK_SCHEMA,
+    advertised,
+    check_case,
+    minimal_rule,
+    rule_for,
+)
+
+
+@pytest.mark.parametrize("check_type,engine", advertised(["pyspark"]))
+def test_advertised_pair_does_not_error(spark, check_type, engine):
+    import pandas as pd
+
+    sdf = spark.createDataFrame(pd.DataFrame(FRAME))
+    report = validate(sdf, [minimal_rule(check_type)])
+    (result,) = report.results
+    assert result.status != ValidationStatus.ERROR, result.message
+
+
+@pytest.mark.parametrize("name", list(CASES))
+def test_advertised_cases_match_the_specification(spark, name):
+    rows = list(zip(*DATA.values(), strict=True))
+    sdf = spark.createDataFrame(rows, schema=SPARK_SCHEMA)
+    report = validate(sdf, [rule_for(name)])
+    check_case(report, report.split()[1], name)
+
+
+def test_satisfies_and_entropy_in_one_pass_with_other_rules(spark):
+    rows = list(zip(*DATA.values(), strict=True))
+    sdf = spark.createDataFrame(rows, schema=SPARK_SCHEMA)
+    rules = [
+        RuleDefinition(field="x", check_type="is_complete"),
+        RuleDefinition(field="x", check_type="satisfies", value="x > 0"),
+        RuleDefinition(field="s", check_type="is_unique"),
+        RuleDefinition(field="s", check_type="has_entropy", value=1.0),
+        RuleDefinition(field="*", check_type="validate_schema", value={"id": "integer"}),
+    ]
+    statuses = [r.status for r in validate(sdf, rules).results]
+    assert statuses == [
+        ValidationStatus.FAIL,
+        ValidationStatus.FAIL,
+        ValidationStatus.FAIL,
+        ValidationStatus.FAIL,
+        ValidationStatus.PASS,
+    ]

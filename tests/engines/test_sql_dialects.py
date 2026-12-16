@@ -111,7 +111,7 @@ def test_has_std_is_sample_estimator(dialect):
 
 
 def test_snowflake_row_fail_condition_is_adapted():
-    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y"), "snowflake")
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake")
     assert "TRY_TO_DATE" in cond.sql(dialect="snowflake")
 
 
@@ -150,7 +150,7 @@ def _run(sql, dialect):
     return out
 
 
-GOOD_DATES = {1, 4, 10}
+GOOD_DATES = {1, 4, 7, 10}  # 7 is NULL: missing values pass
 
 
 @pytest.mark.parametrize("dialect", ["duckdb", "redshift"])
@@ -211,14 +211,14 @@ GUARDED = ["redshift", "doris", "snowflake"]
 
 @pytest.mark.parametrize("dialect", GUARDED)
 def test_guarded_dialects_have_no_try_cast(dialect):
-    for check, value in [("validate_date_format", "%Y"), ("is_past_date", None)]:
+    for check, value in [("validate_date_format", "%Y-%m-%d"), ("is_past_date", None)]:
         sql = _sql(_rule("dt", check, value), dialect)
         assert "TRY_CAST" not in sql.upper()
         assert "SAFE_CAST" not in sql.upper()
         # ISO regex guard, calendar check and the CAST only in the guarded branch
         assert "[0-9]{4}-[0-9]{2}-[0-9]{2}" in sql
         assert "% 400" in sql
-    snow = _sql(_rule("dt", "validate_date_format", "%Y"), "snowflake")
+    snow = _sql(_rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake")
     assert (
         "TRY_TO_DATE(SUBSTRING(TRIM(CAST(dt AS VARCHAR)), 1, 10), 'YYYY-MM-DD')" in snow
     )
@@ -238,7 +238,51 @@ def test_non_iso_text_fails_and_iso_passes(dialect):
     con = duckdb.connect()
     con.execute("CREATE TABLE orders(id INT, dt VARCHAR)")
     con.executemany("INSERT INTO orders VALUES (?, ?)", rows)
-    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y"), dialect)
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y-%m-%d"), dialect)
     sql = f"SELECT id FROM orders WHERE {cond.sql(dialect=dialect)} ORDER BY id"
     stmts = sqlglot.transpile(sql, read=dialect, write="duckdb")
     assert [r[0] for r in con.execute(stmts[0]).fetchall()] == [1, 2, 3, 4]
+
+
+# validate_date_format honors the format: anchored regex + calendar guard,
+# no dialect-specific date parsing
+
+FORMAT_ROWS = [
+    (1, "31/12/2024"),
+    (2, "29/02/2024"),
+    (3, "29/02/2023"),
+    (4, "2024-12-31"),
+    (5, "31/12/2024 "),
+    (6, "00/01/2024"),
+    (7, "15/13/2024"),
+    (8, "15/06/0000"),
+    (9, None),
+    (10, "1/2/2024"),
+]
+
+
+# Snowflake's REGEXP_INSTR does not transpile to DuckDB on every supported
+# sqlglot version, so only the dialects that run here are executed.
+@pytest.mark.parametrize("dialect", ["duckdb", "redshift", "doris"])
+def test_custom_date_format_is_honored(dialect):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(id INT, dt VARCHAR)")
+    con.executemany("INSERT INTO orders VALUES (?, ?)", FORMAT_ROWS)
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%d/%m/%Y"), dialect)
+    sql = f"SELECT id FROM orders WHERE {cond.sql(dialect=dialect)} ORDER BY id"
+    stmts = sqlglot.transpile(sql, read=dialect, write="duckdb")
+    assert [r[0] for r in con.execute(stmts[0]).fetchall()] == [3, 4, 5, 6, 7, 8, 10]
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_custom_date_format_has_no_cast_outside_the_regex_guard(dialect):
+    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y/%m/%d"), dialect)
+    assert not list(cond.find_all(sqlglot.exp.TryCast))
+    for cast in cond.find_all(sqlglot.exp.Cast):
+        if cast.to.is_type("int"):
+            assert cast.find_ancestor(sqlglot.exp.Case) is not None
+
+
+def test_unsupported_date_format_is_a_configuration_error():
+    with pytest.raises(ValueError, match="Unsupported directive %b"):
+        row_fail_condition(_rule("dt", "validate_date_format", "%d %b %Y"), "duckdb")

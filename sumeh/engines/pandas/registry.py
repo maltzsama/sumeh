@@ -5,6 +5,7 @@ Maps check_type → (Analyzer, Constraint) for ALL supported rules.
 """
 
 from sumeh.core.logic.comparators import (
+    SchemaConstraint,
     CompletenessConstraint,
     MultiFieldCompletenessConstraint,
     UniquenessConstraint,
@@ -26,6 +27,10 @@ from sumeh.engines.pandas.analyzers import (
     DateBetweenAnalyzer,
     DateComparisonAnalyzer,
     AggregationAnalyzer,
+    ValidateDateFormatAnalyzer,
+    SatisfiesAnalyzer,
+    EntropyAnalyzer,
+    SchemaAnalyzer,
 )
 
 VALIDATION_REGISTRY = {
@@ -77,6 +82,9 @@ VALIDATION_REGISTRY = {
     "is_on_friday": (DateAnalyzer, GenericConstraint),
     "is_on_saturday": (DateAnalyzer, GenericConstraint),
     "is_on_sunday": (DateAnalyzer, GenericConstraint),
+    "validate_date_format": (ValidateDateFormatAnalyzer, GenericConstraint),
+    # Custom SQL
+    "satisfies": (SatisfiesAnalyzer, GenericConstraint),
     # Table-level aggregations
     "has_min": (AggregationAnalyzer, AggregationConstraint),
     "has_max": (AggregationAnalyzer, AggregationConstraint),
@@ -84,6 +92,9 @@ VALIDATION_REGISTRY = {
     "has_mean": (AggregationAnalyzer, AggregationConstraint),
     "has_std": (AggregationAnalyzer, AggregationConstraint),
     "has_cardinality": (AggregationAnalyzer, AggregationConstraint),
+    "has_entropy": (EntropyAnalyzer, AggregationConstraint),
+    # Table-level schema
+    "validate_schema": (SchemaAnalyzer, SchemaConstraint),
 }
 
 

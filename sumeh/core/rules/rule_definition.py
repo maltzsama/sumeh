@@ -443,6 +443,8 @@ class RuleDefinition:
 
         if not self.is_supported_by_engine(engine):
             supported = self.get_supported_engines()
+            if not supported:
+                return f"'{self.check_type}' is not implemented on any engine"
             return (
                 f"Engine '{engine}' not supported (available: {', '.join(supported)})"
             )

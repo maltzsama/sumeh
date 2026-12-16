@@ -10,7 +10,13 @@ from sumeh.core import clock
 from sumeh.core.logic.dates import parse_rule_dates
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
-from sumeh.engines.pandas.dates import date_fail_mask
+from sumeh.core.logic import satisfies as satisfies_logic
+from sumeh.core.logic.table_checks import (
+    entropy_metric,
+    schema_metric,
+    shannon_entropy,
+)
+from sumeh.engines.pandas.dates import date_fail_mask, date_format_fail_mask
 
 def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
     """
@@ -432,9 +438,71 @@ class DateComparisonAnalyzer:
         return _date_result(df, rule, "date_comparison", {"target": str(target)})
 
 
+def _mask_metric(df, rule, fail_mask, metric_type, extra=None):
+    total = len(df)
+    fail_count = int(fail_mask.sum())
+    pass_rate = (total - fail_count) / total if total > 0 else 1.0
+    return MetricResult(
+        metric_type=metric_type,
+        field=rule.field,
+        value=pass_rate,
+        total_rows=total,
+        affected_row_ids=df.index[fail_mask].tolist(),
+        metadata={"fail_count": fail_count, "total_count": total, **(extra or {})},
+    )
+
+
+class ValidateDateFormatAnalyzer:
+    """Dates written in the format of ``rule.value``; a missing value passes."""
+
+    @staticmethod
+    def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
+        field = rule.field
+        if field not in df.columns:
+            raise KeyError(f"Field '{field}' not found")
+        fail_mask = date_format_fail_mask(df[field], rule.value)
+        return _mask_metric(df, rule, fail_mask, "date_format", {"format": rule.value})
+
+
+# ============================================================================
+# CUSTOM SQL
+# ============================================================================
+
+
+class SatisfiesAnalyzer:
+    """``rule.value`` is a SQL condition; only rows where it is TRUE pass."""
+
+    @staticmethod
+    def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
+        fail_mask = satisfies_logic.fail_mask(df, rule)
+        return _mask_metric(
+            df, rule, fail_mask, "satisfies", {"condition": rule.value}
+        )
+
+
 # ============================================================================
 # TABLE-LEVEL ANALYZERS
 # ============================================================================
+
+
+class EntropyAnalyzer:
+    """Shannon entropy in bits of the non-missing values of a column."""
+
+    @staticmethod
+    def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
+        field = rule.field
+        if field not in df.columns:
+            raise KeyError(f"Field '{field}' not found")
+        counts = df[field].value_counts(dropna=True)
+        return entropy_metric(rule, shannon_entropy(counts.tolist()), len(df))
+
+
+class SchemaAnalyzer:
+    """Compares the schema of the frame with the one in ``rule.value``."""
+
+    @staticmethod
+    def analyze(df: pd.DataFrame, rule: RuleDefinition) -> MetricResult:
+        return schema_metric(df.drop(columns="_dq_errors", errors="ignore"), rule)
 
 
 class AggregationAnalyzer:
