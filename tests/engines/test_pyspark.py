@@ -88,7 +88,6 @@ def df_dates(spark):
 
 
 class TestCompleteness:
-
     def test_complete_column_passes(self, df_basic):
         rules = [RuleDefinition(field="id", check_type="is_complete", threshold=1.0)]
         report = validate(df_basic, rules)
@@ -123,7 +122,6 @@ class TestCompleteness:
 
 
 class TestUniqueness:
-
     def test_unique_column_passes(self, df_basic):
         rules = [RuleDefinition(field="id", check_type="is_unique", threshold=1.0)]
         report = validate(df_basic, rules)
@@ -157,7 +155,6 @@ class TestUniqueness:
 
 
 class TestComparison:
-
     def test_is_positive_passes(self, df_basic):
         rules = [RuleDefinition(field="age", check_type="is_positive", threshold=1.0)]
         report = validate(df_basic, rules)
@@ -214,7 +211,6 @@ class TestComparison:
 
 
 class TestMembership:
-
     def test_is_contained_in_passes(self, df_basic):
         rules = [
             RuleDefinition(
@@ -258,7 +254,6 @@ class TestMembership:
 
 
 class TestPattern:
-
     def test_has_pattern_passes(self, df_basic):
         rules = [
             RuleDefinition(
@@ -283,7 +278,6 @@ class TestPattern:
 
 
 class TestDate:
-
     def test_is_past_date(self, df_dates):
         rules = [RuleDefinition(field="dt", check_type="is_past_date", threshold=0.4)]
         report = validate(df_dates, rules)
@@ -313,7 +307,6 @@ class TestDate:
 
 
 class TestAggregation:
-
     def test_has_mean_passes(self, df_basic):
         rules = [
             RuleDefinition(
@@ -356,7 +349,6 @@ class TestAggregation:
 
 
 class TestValidationReport:
-
     def test_returns_report(self, df_basic):
         rules = [RuleDefinition(field="id", check_type="is_complete", threshold=1.0)]
         report = validate(df_basic, rules)
@@ -415,3 +407,25 @@ class TestValidationReport:
         ]
         report = validate(df_basic, rules)
         assert len(report.results) == 1
+
+
+# ---------------------------------------------------------------------------
+# ANSI mode (the default on Spark 4, opt-in on Spark 3.5)
+# ---------------------------------------------------------------------------
+
+
+class TestAnsiMode:
+    def test_unparseable_dates_fail_instead_of_raising(self, spark):
+        df = spark.createDataFrame(
+            [("2024-01-15",), ("2024-13-45",), ("not a date",), (None,)], ["d"]
+        )
+        previous = spark.conf.get("spark.sql.ansi.enabled")
+        spark.conf.set("spark.sql.ansi.enabled", "true")
+        try:
+            rules = [
+                RuleDefinition(field="d", check_type="is_past_date", threshold=1.0)
+            ]
+            report = validate(df, rules)
+        finally:
+            spark.conf.set("spark.sql.ansi.enabled", previous)
+        assert report.results[0].status == ValidationStatus.FAIL
