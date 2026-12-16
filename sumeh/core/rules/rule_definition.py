@@ -170,11 +170,7 @@ class RuleDefinition:
         # Parse value (auto-detects type)
         value = cls._parse_value(data.get("value"))
 
-        # Parse threshold
-        try:
-            threshold = float(data.get("threshold", 1.0))
-        except (ValueError, TypeError):
-            threshold = 1.0
+        threshold = cls._parse_threshold(data.get("threshold"))
 
         tolerance = cls._parse_tolerance(data.get("tolerance"))
 
@@ -214,6 +210,24 @@ class RuleDefinition:
             id=data.get("rule_id") or data.get("id"),
             filter=data.get("filter"),
         )
+
+    @staticmethod
+    def _parse_threshold(raw: Any) -> float:
+        """Use the default for missing values and validate explicit thresholds."""
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            return 1.0
+        message = "threshold must be a number between 0 and 1"
+        if isinstance(raw, bool):
+            raise ValueError(message)
+        try:
+            value = float(raw)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(message) from exc
+        if math.isnan(value):
+            return 1.0
+        if not 0 <= value <= 1:
+            raise ValueError(message)
+        return value
 
     @staticmethod
     def _parse_tolerance(raw: Any) -> Optional[float]:

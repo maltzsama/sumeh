@@ -645,3 +645,15 @@ class TestRevalidation:
         first = validate(df, rules)
         second = validate(first.df, rules)
         assert [len(e) for e in second.df["_dq_errors"]] == [0, 1, 0]
+
+
+def test_split_preserves_duplicate_source_labels():
+    from sumeh.engines.pandas import validate
+
+    index = pd.Index([10, 10, 50], name="source")
+    df = pd.DataFrame({"a": [1, None, None]}, index=index)
+    report = validate(df, [RuleDefinition(field="a", check_type="is_complete")])
+    good, bad = report.split()
+    pd.testing.assert_index_equal(good.index, index[:1])
+    pd.testing.assert_index_equal(bad.index, index[1:])
+    assert "_dq_errors" not in df

@@ -40,6 +40,7 @@ def validate(
     start_time = time.time()
 
     # Ensure strict integer index for performance and alignment
+    source_index = df.index
     df = df.copy().reset_index(drop=True)
     if "_dq_errors" in df.columns:
         df = df.drop(columns="_dq_errors")
@@ -68,7 +69,8 @@ def validate(
 
     execution_time_ms = (time.time() - start_time) * 1000
 
-    # Wrap DataFrame in ValidatedPandasDataFrame
+    # Restore labels only after positional error grouping, including duplicate labels.
+    df.index = source_index
     validated_wrapper = ValidatedPandasDataFrame(df)
 
     return ValidationReport(
