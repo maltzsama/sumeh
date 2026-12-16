@@ -68,7 +68,8 @@ not depend on the installed sqlglot version:
 **G. Dates.** Applies to `is_today`, `is_yesterday`, `is_t_minus_1`,
 `is_t_minus_2`, `is_t_minus_3`, `is_past_date`, `is_future_date`,
 `is_date_after`, `is_date_before`, `is_date_between`, `is_on_weekday`,
-`is_on_weekend` and `is_on_monday` ... `is_on_sunday`.
+`is_on_weekend`, `is_on_monday` ... `is_on_sunday`; `validate_date_format` (H)
+follows the same `NULL` rule.
 
 - *Accepted values.* A `date`, a `datetime` (naive or tz-aware) or an ISO string:
   `YYYY-MM-DD`, optionally followed by `T` or a space and a time, optionally
@@ -102,6 +103,49 @@ time zone (`spark.sql.session.timeZone`); set it to the zone you mean (UTC in
 the conformance tests). Strings keep the date as written on every engine.
 Redshift and Doris have no `TRY_CAST`, so an impossible date such as
 `2024-02-30` raises there instead of failing the row.
+
+**H. `validate_date_format`.** `value` is a `strftime` format. Supported
+directives: `%Y` (four digits), `%m`, `%d`, `%H`, `%M`, `%S` (two digits each) and
+`%%`; every other character is a literal. Any other directive (`%b`, `%y`, `%f`,
+`%z`...) is an `ERROR` result that names it. The value passes when its whole text
+matches the format and spells an existing date and time (`2024-02-30`,
+`2023-02-29` and `24:00:00` do not). A format with a day and no year accepts
+February 29th. `NULL`/`NaN`/`NaT` are ignored (the row passes), as for the other
+value rules in A and G; a non-null value that does not match the format fails.
+The SQL engines used to fail `NULL` rows for this rule. The ISO format
+(`%Y-%m-%d`, also used when `value` is empty) is the one of the other date rules
+in G: it also accepts a time and an offset after the date
+(`2024-02-29T10:00:00Z`). Native date and datetime values are checked as their
+text, `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS`; for any format but ISO, check text
+columns. The SQL engines build an anchored regular expression and a calendar
+guard from the format (no dialect-specific parsing), so every engine agrees.
+
+**I. `satisfies`.** `value` is a SQL boolean condition written by the caller. A
+row passes only when it is `TRUE`: `FALSE` and `NULL` (an unknown comparison,
+such as `age > 0` with a missing `age`) fail it, on every engine. Write
+`age IS NULL OR age > 0` to let missing values through. The condition is parsed
+with SQLGlot and evaluated as SQL, never as Python: by the engine on the SQL
+engines, `pl.sql_expr` on polars, `F.expr` on pyspark and DuckDB on pandas and
+dask (`pip install 'sumeh[duckdb]'`). Sanitizing the condition is the caller's
+responsibility.
+
+**J. `has_entropy`** (DataFrame engines). The Shannon entropy in bits
+(`-sum(p * log2(p))`) of the non-null values of the column, compared with `value`
+like the other aggregations (exact, or within `tolerance`). One distinct value
+gives `0`, `n` equally frequent values give `log2(n)`; `NULL`/`NaN` are not a
+category; a column without values has entropy `0`.
+
+**K. `validate_schema`** (DataFrame engines). `value` is the expected schema (a
+`SchemaDef`, a `{column: type}` dict or its JSON). The result is `PASS` when
+`sumeh.core.services.schema.validate` passes, `FAIL` otherwise (pass rate 1 or 0)
+with the missing columns, type, nullability and comment errors in the message.
+sumeh's own `_dq_errors` column is ignored.
+
+**L. Not implemented.** `all_date_checks` ("comprehensive date suite") and
+`has_infogain` (information gain needs a target column) have no definition, so
+no engine runs them: the manifest lists no engine for them and a rule that uses
+one is an `ERROR` that says so. `has_entropy` and `validate_schema` are not
+implemented on the SQL engines either, and the manifest does not list them.
 
 Notes: Ray Data does not implement the uniqueness rules.
 

@@ -406,14 +406,14 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 | `is_on_friday` | Checks if date is Friday | ROW | core ✅ · SQL ✅ · stream ✅ |
 | `is_on_saturday` | Checks if date is Saturday | ROW | core ✅ · SQL ✅ · stream ✅ |
 | `is_on_sunday` | Checks if date is Sunday | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `validate_date_format` | Checks if date string matches expected format | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `all_date_checks` | Runs comprehensive date validation suite | ROW | core ✅ · SQL ✅ · stream ✅ |
+| `validate_date_format` | Checks that the value is a date written in the `strftime` format given as `value` (`%Y %m %d %H %M %S`; default and `%Y-%m-%d`: ISO date) | ROW | core ✅ · SQL ✅ · stream — |
+| `all_date_checks` | Runs comprehensive date validation suite. **Not implemented on any engine**: it has no definition; use the individual date rules | ROW | core — · SQL — · stream — |
 
 ### Custom SQL
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
-| `satisfies` | Validates custom SQL condition | ROW | core ✅ · SQL ✅ · stream ✅ |
+| `satisfies` | Validates custom SQL condition (rows where it is not `TRUE` fail, `NULL` included). pandas and dask evaluate it with DuckDB (`sumeh[duckdb]`) | ROW | core ✅ · SQL ✅ · stream — |
 
 ### Aggregations *(Table-level)*
 
@@ -427,14 +427,14 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 | `has_mean` | Validates column average/mean | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
 | `has_std` | Validates column standard deviation | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
 | `has_cardinality` | Validates number of distinct values | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_entropy` | Validates column entropy | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_infogain` | Validates information gain metric | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
+| `has_entropy` | Validates the Shannon entropy (bits) of the non-null values of a column | TABLE | core ✅ · SQL — · stream — |
+| `has_infogain` | Validates information gain metric. **Not implemented on any engine**: information gain needs a target column, which a rule cannot express | TABLE | core — · SQL — · stream — |
 
 ### Schema
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
-| `validate_schema` | Validates DataFrame schema structure | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
+| `validate_schema` | Validates the DataFrame schema against the one in `value` (see [Schema](#schema)) | TABLE | core ✅ · SQL — · stream — |
 
 ---
 
@@ -446,7 +446,7 @@ Rules are `RuleDefinition` dataclasses (`from sumeh.core.rules.rule_definition i
 |-------|------|-------------|
 | `field` | `str \| list[str]` | Column(s) to validate. Use a list for multi-column rules. |
 | `check_type` | `str` | Rule identifier from the manifest |
-| `value` | `Any` | The rule parameter: expected value for aggregations, regex for `has_pattern`, `[min, max]` for `is_between` and `is_date_between`, the list of values for `is_contained_in` / `not_contained_in`, a SQL condition for `satisfies` |
+| `value` | `Any` | The rule parameter: expected value for aggregations, regex for `has_pattern`, `[min, max]` for `is_between` and `is_date_between`, the list of values for `is_contained_in` / `not_contained_in`, a SQL condition for `satisfies`, a `strftime` format for `validate_date_format`, the expected schema (`{column: type}` dict, JSON or `SchemaDef`) for `validate_schema` |
 | `threshold` | `float` | Row-level rules only: minimum pass rate (0.0–1.0). Default `1.0`. |
 | `tolerance` | `float \| None` | Table-level rules only: allowed deviation from `value`, relative (`0.1` = ±10%) or absolute when the expected value is `0`. `None` (default) means an exact match. Using `threshold` for this is deprecated. |
 | `execute` | `bool` | `False` skips the rule without removing it; it is reported with status `SKIPPED` |
@@ -715,6 +715,20 @@ if not schema_report.passed:
 ```
 
 `extract_schema` and `validate` work on Pandas, Polars, PySpark and Dask DataFrames. The `schema_registry` table above is a storage convention: load its rows with your own tools and build the `SchemaDef` from them.
+
+### As a rule
+
+The same check runs inside `validate(df, rules)` as the table-level rule `validate_schema` (pandas, polars, dask and pyspark). `value` is the expected schema: a `SchemaDef` (use `strict=True` to also fail on extra columns), a `{column: type}` dict, or the JSON of one. It passes when every expected column is present with the expected type, nullability and comment; sumeh's own `_dq_errors` column is ignored.
+
+```python
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+RuleDefinition(
+    field="*",
+    check_type="validate_schema",
+    value={"user_id": "integer", "email": "string", "age": {"type": "integer", "is_optional": True}},
+)
+```
 
 ---
 
