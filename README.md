@@ -615,7 +615,7 @@ good_df.write.parquet("s3://bucket/clean/")
 bad_df.write.parquet("s3://bucket/quarantine/")
 ```
 
-Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected. Note that PySpark still runs one Spark job per rule (plus a row count) to compute the metrics, so a validation run is not a single distributed pass; see issue [#28](https://github.com/maltzsama/sumeh/issues/28).
+Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected. All metrics that are aggregates over the input (completeness, value predicates, patterns, dates, min/max/sum/mean/std/cardinality) and the total row count are computed in a single `df.agg(...)` job, so the number of Spark jobs does not grow with the number of rules. Uniqueness rules (`is_unique`, `are_unique`, `is_primary_key`, `is_composite_key`) need a `groupBy` and cost one extra job per distinct key set.
 
 > Aggregation rules (`has_mean`, `has_cardinality`, etc.) are table-level checks: they are evaluated and reported, but they have no row-level counterpart and do not affect which rows end up in `bad_df`.
 
@@ -931,7 +931,7 @@ This eliminates escape sequence bugs and the silent drift that comes from dialec
 string templates. Note: the `satisfies` rule accepts arbitrary SQL from the caller — input
 sanitization is the caller's responsibility, as with any parameterized query layer.
 
-**Fail-condition pattern for PySpark.** Analyzers return `Column` expressions, and the good/bad split is built from those same expressions as lazy Spark columns: failing row ids are never collected to the driver, so bifurcation does not risk a driver OOM. The per-rule metrics are still computed with one Spark job per rule (issue [#28](https://github.com/maltzsama/sumeh/issues/28)).
+**Fail-condition pattern for PySpark.** Analyzers return `Column` expressions, and the good/bad split is built from those same expressions as lazy Spark columns: failing row ids are never collected to the driver, so bifurcation does not risk a driver OOM. The per-rule metrics are computed together in one `df.agg(...)` over the same expressions (plus one `groupBy` job per distinct key set for uniqueness rules).
 
 **One annotation per row.** Row-level rules populate a per-row `_dq_errors` column, and the good/bad split is derived from it, so the split needs no extra joins or second pass over the rules.
 
