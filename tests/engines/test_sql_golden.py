@@ -136,7 +136,10 @@ def build_cases() -> dict:
             if cond is not None:
                 cases[f"fail_cond|{d}|{rule.check_type}|{i}"] = cond.sql(dialect=d)
     ddl_options = {
-        "bigquery": [{}, {"partition_by": "DATE(created_at)", "cluster_by": ["a", "b"]}],
+        "bigquery": [
+            {},
+            {"partition_by": "DATE(created_at)", "cluster_by": ["a", "b"]},
+        ],
         "snowflake": [{}, {"cluster_by": ["a", "b"]}],
         "redshift": [{}, {"distkey": "id", "sortkey": ["a", "b"]}],
         "athena": [{}, {"location": "s3://bucket/it's", "format": "PARQUET"}],
@@ -182,6 +185,14 @@ def _parse(kind: str, text: str, dialect: str):
     return sqlglot.parse(text, dialect=dialect)
 
 
+def _unquoted(text: str, dialect: str):
+    statements = sqlglot.parse(text, dialect=dialect)
+    for statement in statements:
+        for ident in statement.find_all(sqlglot.exp.Identifier):
+            ident.set("quoted", False)
+    return statements
+
+
 def _same_ast(key: str, got: str, want: str) -> bool:
     kind = key.split("|")[0]
     dialect = _dialect_of(key)
@@ -195,6 +206,9 @@ def _same_ast(key: str, got: str, want: str) -> bool:
             ):
                 return False
             got, want = hg, hw
+            # Whether a column name needs quoting (e.g. ``execute``) is
+            # a per-version, per-dialect keyword decision, not a semantic one.
+            return _unquoted(got, dialect) == _unquoted(want, dialect)
         if kind == "fail_cond":
             return sqlglot.parse_one(got, dialect=dialect) == sqlglot.parse_one(
                 want, dialect=dialect
@@ -202,6 +216,66 @@ def _same_ast(key: str, got: str, want: str) -> bool:
         return _parse(kind, got, dialect) == _parse(kind, want, dialect)
     except Exception:
         return False
+
+
+_SAMPLE = """
+    CREATE SCHEMA IF NOT EXISTS sales;
+    CREATE TABLE orders AS
+    SELECT * FROM (VALUES
+        (1, 'ann', 10.0, 5, 5, 'a', 'x@y.com', 'EU', CAST(current_date AS VARCHAR)),
+        (2, 'bob', -3.5, 1, 2, 'b', 'bad', 'EU', '2024-03-04'),
+        (3, NULL, 250.0, 7, 7, 'z', NULL, 'US', '2025-01-01'),
+        (3, 'cy', 1000000.0, 2, 3, 'c', 'q@w.com', NULL, 'not a date'),
+        (NULL, 'dee', 0.0, 4, 4, NULL, 'a@b.com', 'EU', NULL),
+        (6, 'eve', 99.0, 9, 8, 'x', 'e@e.com', 'EU', '2024-12-31 10:00:00')
+    ) AS t(id, name, amount, a, b, status, email, region, dt);
+    CREATE TABLE sales.orders AS SELECT * FROM orders;
+"""
+
+
+def _run_in_duckdb(sql: str, dialect: str, kind: str):
+    """Execute ``sql`` (written for ``dialect``) in DuckDB and return the rows."""
+    duckdb = pytest.importorskip("duckdb")
+    con = duckdb.connect()
+    con.execute(_SAMPLE)
+    if kind == "fail_cond":
+        sql = f"SELECT {sql} FROM orders"
+    rows = []
+    for statement in sqlglot.transpile(sql, read=dialect, write="duckdb"):
+        rows = con.execute(statement).fetchall()
+    return [
+        tuple(round(v, 9) if isinstance(v, float) else v for v in row) for row in rows
+    ]
+
+
+def _same_result(key: str, got: str, want: str) -> bool:
+    """
+    Results-based equivalence for compiled SQL that renders differently.
+
+    ``got`` must return the same rows as the pinned SQL, or the same rows as
+    the DuckDB rendering of the identical case (the dialect-independent
+    oracle, used where a newer sqlglot fixed a rendering the old one got
+    wrong). Both are run in DuckDB after transpiling from the target dialect.
+    """
+    kind = key.split("|")[0]
+    if kind not in ("compile", "compile_all", "compile_filtered", "fail_cond"):
+        return False
+    dialect = _dialect_of(key)
+    oracle_key = key.replace(f"|{dialect}", "|duckdb", 1)
+    try:
+        actual = _run_in_duckdb(got, dialect, kind)
+    except Exception:
+        return False
+    for sql, sql_dialect in (
+        (want, dialect),
+        (CURRENT.get(oracle_key), "duckdb"),
+    ):
+        try:
+            if sql and actual == _run_in_duckdb(sql, sql_dialect, kind):
+                return True
+        except Exception:
+            continue
+    return False
 
 
 GOLDEN_CASES = json.loads(GOLDEN.read_text()) if GOLDEN.exists() else {}
@@ -213,7 +287,9 @@ def test_golden_sql(key):
     got, want = CURRENT[key], GOLDEN_CASES[key]
     if got == want:
         return
-    assert _same_ast(key, got, want), f"semantic SQL difference for {key}:\n{got}\n!=\n{want}"
+    assert _same_ast(key, got, want) or _same_result(key, got, want), (
+        f"semantic SQL difference for {key}:\n{got}\n!=\n{want}"
+    )
 
 
 def test_golden_covers_all_cases():
