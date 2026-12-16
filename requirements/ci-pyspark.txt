@@ -691,8 +691,8 @@ pygments==2.21.0 \
     # via
     #   pytest
     #   rich
-pyspark==3.5.10 \
-    --hash=sha256:a1c89c22bd4ed5954441aa4bfc83227ba6a483a4b216785ee90d02e2a2b57017
+pyspark==4.3.0 \
+    --hash=sha256:e8c517948eff7088a7aa07449aa8eafa4a15a8d50319de2525a6fd26622476c6
     # via sumeh (pyproject.toml)
 pytest==9.2.0 \
     --hash=sha256:07acdcf88ec174f907dc01af70bf52d49b014bbab03faeeade31c96b18c2e588 \
