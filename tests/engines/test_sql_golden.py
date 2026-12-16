@@ -132,7 +132,7 @@ def build_cases() -> dict:
                 lambda *a: compile_rules_to_sql(*a)[0], rules[:3], t, d
             )
         for i, rule in enumerate(rules):
-            cond = row_fail_condition(rule)
+            cond = row_fail_condition(rule, d)
             if cond is not None:
                 cases[f"fail_cond|{d}|{rule.check_type}|{i}"] = cond.sql(dialect=d)
     ddl_options = {
@@ -290,6 +290,17 @@ def test_golden_sql(key):
     assert _same_ast(key, got, want) or _same_result(key, got, want), (
         f"semantic SQL difference for {key}:\n{got}\n!=\n{want}"
     )
+
+
+# Generated SQL for rules must not depend on the installed sqlglot at all.
+_BYTE_IDENTICAL = ("compile", "compile_all", "compile_filtered", "fail_cond")
+
+
+@pytest.mark.parametrize(
+    "key", sorted(k for k in GOLDEN_CASES if k.split("|")[0] in _BYTE_IDENTICAL)
+)
+def test_rule_sql_is_byte_identical_across_sqlglot_versions(key):
+    assert CURRENT[key] == GOLDEN_CASES[key]
 
 
 def test_golden_covers_all_cases():

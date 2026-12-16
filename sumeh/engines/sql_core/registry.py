@@ -6,7 +6,7 @@ Maps check_types to:
 2. Constraint (Validates the result against the rule)
 """
 
-from typing import Optional
+from typing import Optional, cast
 
 import sqlglot.expressions as exp
 
@@ -18,6 +18,7 @@ from sumeh.core.logic.comparators import (
     AggregationConstraint,
 )
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.sql_core.dialects import adapt_for_dialect
 from sumeh.engines.sql_core.analyzers import (
     CompletenessAnalyzer,
     MultiFieldCompletenessAnalyzer,
@@ -133,27 +134,34 @@ def get_analyzer(check_type: str):
     return entry[0] if entry else None
 
 
-def row_fail_condition(rule: RuleDefinition) -> Optional[exp.Expression]:
+def row_fail_condition(
+    rule: RuleDefinition, dialect: Optional[str] = None
+) -> Optional[exp.Expression]:
     """
     Boolean predicate that is TRUE for every row failing ``rule``.
 
     Never NULL: ``NOT COALESCE(pass_condition, FALSE)`` for row-local rules
     (consistent with the pass-rate metric, where NULL counts as failing) and a
     window predicate for uniqueness rules. Returns None for rules that cannot
-    be attributed to individual rows (table-level, no analyzer).
+    be attributed to individual rows (table-level, no analyzer). With
+    ``dialect`` the predicate is adapted the way the compiler does (safe date
+    parsing, Snowflake regex search), so it is valid on that engine.
     """
     analyzer = get_analyzer(rule.check_type)
     if analyzer is None:
         return None
+    condition: Optional[exp.Expression] = None
     if hasattr(analyzer, "row_fail_condition"):
-        return analyzer.row_fail_condition(rule)
-    if hasattr(analyzer, "row_condition"):
-        return exp.Not(
+        condition = analyzer.row_fail_condition(rule)
+    elif hasattr(analyzer, "row_condition"):
+        condition = exp.Not(
             this=exp.Coalesce(
                 this=analyzer.row_condition(rule), expressions=[exp.false()]
             )
         )
-    return None
+    if condition is None:
+        return None
+    return cast(exp.Expression, adapt_for_dialect(condition, dialect))
 
 
 def get_constraint(check_type: str):

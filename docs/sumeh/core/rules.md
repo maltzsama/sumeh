@@ -48,6 +48,23 @@ restricts both `pass_rate` and the fail count to the filtered rows. Uniqueness
 is evaluated over the table (or the global filter), and then restricted by the
 rule filter.
 
+**F2. Dialect constructs.** The SQL compiler builds three constructs
+explicitly per dialect, so the output is valid on the target engine and does
+not depend on the installed sqlglot version:
+
+- *Filtered aggregates.* `agg(...) FILTER (WHERE ...)` on DuckDB, Trino,
+  Athena and Databricks; `IF(cond, x, NULL)` on BigQuery, `IFF(cond, x, NULL)`
+  on Snowflake and `CASE WHEN cond THEN x END` on Redshift and Doris.
+- *Safe date parsing.* An unparseable, non-ISO or impossible date
+  (`2024-02-30`, `12/17/1980`) fails the row and never raises: `SAFE_CAST`
+  (BigQuery) and `TRY_CAST` (DuckDB, Trino, Athena, Databricks). Redshift
+  (no safe cast), Doris (`TRY_CAST` only from 4.0) and Snowflake (`TRY_TO_DATE`
+  without a format follows `DATE_INPUT_FORMAT`) share one guard: the ISO regex
+  plus an explicit month/day/leap-year check, then a deterministic conversion
+  of the 10-character prefix inside the guarded branch.
+- *Standard deviation.* `has_std` is the sample estimator (`STDDEV_SAMP`,
+  `n - 1`) everywhere, like the pandas, polars, pyspark, dask and ray engines.
+
 **G. Dates.** Applies to `is_today`, `is_yesterday`, `is_t_minus_1`,
 `is_t_minus_2`, `is_t_minus_3`, `is_past_date`, `is_future_date`,
 `is_date_after`, `is_date_before`, `is_date_between`, `is_on_weekday`,
