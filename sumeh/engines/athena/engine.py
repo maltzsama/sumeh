@@ -145,7 +145,7 @@ def validate(
             if len(rows) < 2:
                 return None
             raw = tuple(col.get("VarCharValue") for col in rows[1]["Data"])
-            return tuple(float(v) if v else 0.0 for v in raw)
+            return tuple(float(v) if v is not None else None for v in raw)
 
         executed: list = []
         generated_sql = ""

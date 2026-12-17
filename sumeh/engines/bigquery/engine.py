@@ -68,7 +68,10 @@ def validate(
         table_ref = client.get_table(table_id)
         total_rows = table_ref.num_rows
     except Exception:
-        # Fallback for views or when metadata is unavailable
+        total_rows = None
+
+    # Views can return a table object without a row count.
+    if total_rows is None:
         try:
             total_rows_job = client.query(count_sql)
             total_rows = list(total_rows_job.result())[0][0]
