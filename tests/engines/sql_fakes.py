@@ -23,7 +23,7 @@ class FakeDB:
     def __init__(
         self,
         rows: int = 10,
-        pass_value: float = 1.0,
+        pass_value: Optional[float] = 1.0,
         fail_on: Optional[Callable[[str], bool]] = None,
         fail_count: bool = False,
     ):
@@ -74,6 +74,9 @@ class FakeConnection:
 class FakeBQRow:
     def __init__(self, values: tuple):
         self._values = values
+
+    def __getitem__(self, index):
+        return self._values[index]
 
     def values(self):
         return self._values
@@ -141,7 +144,7 @@ class FakeAthenaClient:
             "ResultSet": {
                 "Rows": [
                     {"Data": [{"VarCharValue": "h"} for _ in row]},
-                    {"Data": [{"VarCharValue": str(v)} for v in row]},
+                    {"Data": [{} if v is None else {"VarCharValue": str(v)} for v in row]},
                 ]
             }
         }
