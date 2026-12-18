@@ -6,6 +6,8 @@ Covers:
 - validator: _to_canonical_type, _extract_actual_schema, validate, extract_schema
 """
 
+import datetime as dt
+import decimal
 import json
 
 import pandas as pd
@@ -193,6 +195,25 @@ class TestToCanonicalType:
             ("date", "datetime"),
             ("array", "array"),
             ("struct", "complex"),
+            ("complex", "complex"),
+            ("category", "string"),
+            ("timestamp_ntz", "datetime"),
+            ("datetime64[us]", "datetime"),
+            ("datetime64[us, UTC]", "datetime"),
+            ("Datetime(time_unit='us', time_zone=None)", "datetime"),
+            ("Datetime(time_unit='ns', time_zone='UTC')", "datetime"),
+            ("Decimal(precision=38, scale=1)", "float"),
+            ("List(Int64)", "array"),
+            ("List(List(Int64))", "array"),
+            ("Array(Int64, shape=(2,))", "array"),
+            ("Struct({'a': Int64})", "complex"),
+            ("Enum(categories=['a', 'b'])", "string"),
+            ("decimal(10,2)", "float"),
+            ("array<int>", "array"),
+            ("struct<a:int>", "complex"),
+            ("map<string,int>", "complex"),
+            ("decimal128(10, 2)[pyarrow]", "float"),
+            ("int64[pyarrow]", "integer"),
             ("totally_unknown_type", "unknown"),
         ],
     )
@@ -366,3 +387,214 @@ class TestExtractSchema:
     def test_unsupported_type_raises(self):
         with pytest.raises(TypeError, match="Cannot extract schema"):
             extract_schema(42)
+
+
+class TestExtendedDtypesAndRoundTrip:
+
+    def test_pandas_datetime_tz_and_category_validate_and_roundtrip(self):
+        df = pd.DataFrame(
+            {
+                "dt": [pd.Timestamp("2024-01-01")],
+                "tz": [pd.Timestamp("2024-01-01", tz="UTC")],
+                "cat": pd.Categorical(["a"]),
+            }
+        )
+        schema = SchemaDef.from_dict(
+            {"dt": "datetime", "tz": "timestamp", "cat": "string"}
+        )
+        report = validate(df, schema)
+        assert report.passed is True, report.type_errors
+
+        extracted = extract_schema(df)
+        assert all(meta["type"] != "unknown" for meta in extracted.values())
+        assert validate(df, SchemaDef.from_dict(extracted)).passed is True
+
+    def test_polars_datetime_decimal_list_struct_validate_and_roundtrip(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame(
+            {
+                "dt": [dt.datetime(2024, 1, 1)],
+                "dec": [decimal.Decimal("1.5")],
+                "lst": [[1, 2]],
+                "st": [{"a": 1}],
+            }
+        )
+        schema = SchemaDef.from_dict(
+            {
+                "dt": "datetime",
+                "dec": "decimal",
+                "lst": {"type": "list", "element_type": "int"},
+                "st": "struct",
+            }
+        )
+        report = validate(df, schema)
+        assert report.passed is True, report.type_errors
+
+        extracted = extract_schema(df)
+        assert all(meta["type"] != "unknown" for meta in extracted.values())
+        assert extracted["lst"]["element_type"] == "integer"
+        assert extracted["st"]["fields"] == {"a": {"type": "integer"}}
+        assert validate(df, SchemaDef.from_dict(extracted)).passed is True
+
+    def test_polars_list_element_type_mismatch_fails(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"lst": [[1, 2]]})
+        schema = SchemaDef.from_dict({"lst": {"type": "list", "element_type": "string"}})
+        report = validate(df, schema)
+        assert report.passed is False
+        assert "lst" in report.type_errors
+        assert "Array element type mismatch" in report.type_errors["lst"]
+
+    def test_spark_type_strings_validate_and_roundtrip(self, monkeypatch):
+        class _SparkType:
+            def __init__(self, simple: str, element_type=None, fields=None):
+                self._simple = simple
+                if element_type is not None:
+                    self.elementType = element_type
+                if fields is not None:
+                    self.fields = fields
+
+            def simpleString(self) -> str:
+                return self._simple
+
+        class _SparkField:
+            def __init__(self, name: str, data_type, nullable: bool = True):
+                self.name = name
+                self.dataType = data_type
+                self.nullable = nullable
+                self.metadata: dict = {}
+
+        class _SparkSchema:
+            def __init__(self, fields):
+                self.fields = fields
+
+        class _MockSparkDF:
+            rdd = object()
+
+            def __init__(self, fields):
+                self.schema = _SparkSchema(fields)
+
+        sdf = _MockSparkDF(
+            [
+                _SparkField("dec", _SparkType("decimal(10,2)"), nullable=False),
+                _SparkField("arr", _SparkType("array<int>", element_type=_SparkType("int"))),
+                _SparkField(
+                    "st",
+                    _SparkType(
+                        "struct<a:int>",
+                        fields=[_SparkField("a", _SparkType("int"), nullable=False)],
+                    ),
+                ),
+                _SparkField("mp", _SparkType("map<string,int>")),
+                _SparkField("ts", _SparkType("timestamp_ntz")),
+            ]
+        )
+
+        extracted = extract_schema(sdf)
+        assert all(meta["type"] != "unknown" for meta in extracted.values())
+        assert extracted["dec"]["type"] == "float"
+        assert extracted["arr"]["type"] == "array"
+        assert extracted["arr"]["element_type"] == "integer"
+        assert extracted["st"]["type"] == "complex"
+        assert extracted["st"]["fields"]["a"]["type"] == "integer"
+        assert extracted["mp"]["type"] == "complex"
+        assert extracted["ts"]["type"] == "datetime"
+        monkeypatch.setattr(
+            "sumeh.core.services.schema.validator.require_capability",
+            lambda *args, **kwargs: None,
+        )
+        assert validate(sdf, SchemaDef.from_dict(extracted)).passed is True
+
+
+class TestNullabilityAndNestedContracts:
+
+    def test_nullable_false_pandas(self):
+        df_ok = pd.DataFrame({"a": [1, 2], "dt": [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]})
+        schema = SchemaDef.from_dict(
+            {
+                "a": {"type": "integer", "nullable": False},
+                "dt": {"type": "datetime", "nullable": False},
+            }
+        )
+        assert validate(df_ok, schema).passed is True
+
+        df_null = pd.DataFrame({"a": [1, None], "dt": [pd.Timestamp("2024-01-01"), pd.NaT]})
+        report = validate(df_null, schema)
+        assert report.passed is False
+        assert "a" in report.type_errors
+        assert "dt" in report.type_errors
+
+    def test_nullable_false_polars(self):
+        pl = pytest.importorskip("polars")
+        schema = SchemaDef.from_dict({"a": {"type": "integer", "nullable": False}})
+        assert validate(pl.DataFrame({"a": [1, 2]}), schema).passed is True
+
+        report = validate(pl.DataFrame({"a": [1, None]}), schema)
+        assert report.passed is False
+        assert "a" in report.type_errors
+
+    def test_nullable_false_dask(self):
+        dd = pytest.importorskip("dask.dataframe")
+        schema = SchemaDef.from_dict({"a": {"type": "integer", "nullable": False}})
+        ddf_ok = dd.from_pandas(pd.DataFrame({"a": [1, 2]}), npartitions=2)
+        assert validate(ddf_ok, schema).passed is True
+
+        ddf_null = dd.from_pandas(pd.DataFrame({"a": [1.0, None]}), npartitions=2)
+        schema_float = SchemaDef.from_dict({"a": {"type": "float", "nullable": False}})
+        report = validate(ddf_null, schema_float)
+        assert report.passed is False
+        assert "a" in report.type_errors
+
+    def test_polars_struct_nested_missing_and_mistyped_fields(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"st": [{"a": 1, "sub": {"x": "ok"}}]})
+
+        # Valid nested contract
+        ok_schema = SchemaDef.from_dict(
+            {
+                "st": {
+                    "type": "struct",
+                    "fields": {
+                        "a": {"type": "integer", "nullable": False},
+                        "sub": {"type": "struct", "fields": {"x": "string"}},
+                    },
+                }
+            }
+        )
+        assert validate(df, ok_schema).passed is True
+
+        # Missing nested field (even when parent type is 'unknown')
+        missing_schema = SchemaDef.from_dict(
+            {"st": {"type": "unknown", "fields": {"a": "integer", "zz": "integer"}}}
+        )
+        missing_report = validate(df, missing_schema)
+        assert missing_report.passed is False
+        assert "st.zz" in missing_report.missing_cols
+
+        # Mistyped nested field
+        mistyped_schema = SchemaDef.from_dict(
+            {"st": {"type": "struct", "fields": {"a": "string"}}}
+        )
+        mistyped_report = validate(df, mistyped_schema)
+        assert mistyped_report.passed is False
+        assert "st.a" in mistyped_report.type_errors
+
+        # Null inside nested struct fails nullable=False
+        df_null_nested = pl.DataFrame({"st": [{"a": 1}, None]})
+        null_report = validate(
+            df_null_nested,
+            SchemaDef.from_dict(
+                {"st": {"type": "struct", "fields": {"a": {"type": "integer", "nullable": False}}}}
+            ),
+        )
+        assert null_report.passed is False
+        assert "st.a" in null_report.type_errors
+
+    def test_nested_contract_on_non_struct_column_fails(self):
+        df = pd.DataFrame({"st": [{"a": 1}]})
+        schema = SchemaDef.from_dict(
+            {"st": {"type": "unknown", "fields": {"a": "integer"}}}
+        )
+        report = validate(df, schema)
+        assert report.passed is False
+        assert "st" in report.type_errors

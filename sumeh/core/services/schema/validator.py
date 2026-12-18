@@ -5,7 +5,7 @@ O(1) Structural validation before O(N) Data Quality processing.
 
 import json
 import re
-from typing import Any, Dict, List, Union
+from typing import Any, Dict, List, Optional, Union
 
 from sumeh.core.services.schema.models import SchemaDef, ColumnDef, SchemaReport
 from sumeh.core.utils import require_capability
@@ -45,6 +45,10 @@ TYPE_MAP = {
     "utf8": "string",
     "utf": "string",
     "categorical": "string",
+    "category": "string",
+    "enum": "string",
+    "varchar": "string",
+    "char": "string",
     # Boolean
     "bool": "boolean",
     "boolean": "boolean",
@@ -52,6 +56,7 @@ TYPE_MAP = {
     "datetime": "datetime",
     "datetime64": "datetime",
     "timestamp": "datetime",
+    "timestamp_ntz": "datetime",
     "date": "datetime",
     "time": "datetime",
     # Complex types
@@ -60,6 +65,7 @@ TYPE_MAP = {
     "struct": "complex",
     "dict": "complex",
     "map": "complex",
+    "complex": "complex",
 }
 
 
@@ -156,15 +162,21 @@ def _validate_recursive(
             )
 
         # Recursive validation for nested structures
-        if col_def.fields and actual.get("nested_fields"):
-            child_report = _validate_recursive(
-                expected_cols=col_def.fields,
-                actual_cols=actual["nested_fields"],
-                parent_path=full_path,
-            )
-            missing_cols.extend(child_report.missing_cols)
-            type_errors.update(child_report.type_errors)
-            metadata_errors.update(child_report.metadata_errors)
+        if col_def.fields:
+            if "nested_fields" in actual:
+                child_report = _validate_recursive(
+                    expected_cols=col_def.fields,
+                    actual_cols=actual["nested_fields"],
+                    parent_path=full_path,
+                )
+                missing_cols.extend(child_report.missing_cols)
+                type_errors.update(child_report.type_errors)
+                metadata_errors.update(child_report.metadata_errors)
+            elif full_path not in type_errors:
+                type_errors[full_path] = (
+                    f"Nested field validation not supported for '{actual['raw_type']}' "
+                    f"columns without nested schema."
+                )
 
     passed = not (missing_cols or type_errors or metadata_errors)
     return SchemaReport(
@@ -187,15 +199,141 @@ def _to_canonical_type(raw_type: str) -> str:
     Returns:
         Canonical type name (integer, float, string, etc)
     """
-    raw = str(raw_type).lower()
+    raw = str(raw_type).strip().lower()
     # Try exact match first (before stripping digits)
     if raw in TYPE_MAP:
         return TYPE_MAP[raw]
+
+    # Strip backend qualifiers such as Pandas "[pyarrow]"
+    if raw.endswith("[pyarrow]"):
+        raw = raw[: -len("[pyarrow]")].strip()
+        if raw in TYPE_MAP:
+            return TYPE_MAP[raw]
+
+    # Parameterized or complex type prefixes:
+    # datetime64[us], datetime64[us, utc], Datetime(...), Decimal(...),
+    # decimal(10,2), decimal128(10,2), List(...), Array(...), Struct(...),
+    # Enum(...), array<...>, struct<...>, map<...>
+    prefix_match = re.match(r"^([a-z0-9_]+)\s*[\(\[<]", raw)
+    if prefix_match:
+        base = prefix_match.group(1)
+        if base in TYPE_MAP:
+            return TYPE_MAP[base]
+        if base.startswith("decimal"):
+            return "float"
+        if base.startswith(("datetime", "timestamp")):
+            return "datetime"
+
     # Strip brackets, ns suffix, whitespace — but keep digits for uint8/int64 etc.
     clean = re.sub(r"[\[\]()<>,\s]|ns$", "", raw)
     if clean.endswith("type"):
         clean = clean[:-4]
     return TYPE_MAP.get(clean, "unknown")
+
+
+def _extract_list_inner(dtype_str: str) -> Optional[str]:
+    """Extract inner element dtype string from ``List(...)`` or ``List[...]``."""
+    if len(dtype_str) > 6 and (
+        (dtype_str.startswith("List(") and dtype_str.endswith(")"))
+        or (dtype_str.startswith("List[") and dtype_str.endswith("]"))
+    ):
+        return dtype_str[5:-1]
+    return None
+
+
+def _compute_dataframe_nullability(obj: Any) -> Dict[str, bool]:
+    """Determine per-column whether nulls are present in a DataFrame."""
+    if obj.__class__.__module__.startswith("dask"):
+        if len(obj.columns) == 0:
+            return {}
+        return {
+            str(col): bool(has_null)
+            for col, has_null in obj.isna().any().compute().items()
+        }
+
+    nulls: Dict[str, bool] = {}
+    for col in obj.columns:
+        series = obj[col]
+        if hasattr(series, "null_count"):
+            nulls[str(col)] = bool(series.null_count() > 0)
+        elif hasattr(series, "isna"):
+            has_null = series.isna().any()
+            if hasattr(has_null, "compute"):
+                has_null = has_null.compute()
+            nulls[str(col)] = bool(has_null)
+        else:
+            nulls[str(col)] = True
+    return nulls
+
+
+def _extract_df_field_data(
+    dtype: Any, series: Any = None, nullable: Optional[bool] = None
+) -> Dict[str, Any]:
+    """Build actual schema metadata for a Pandas/Polars/Dask column or nested dtype."""
+    dtype_str = str(dtype)
+    if nullable is None:
+        nullable = bool(series.null_count() > 0) if series is not None else True
+
+    field_data: Dict[str, Any] = {
+        "raw_type": dtype_str,
+        "comment": "",
+        "nullable": nullable,
+    }
+
+    if hasattr(dtype, "inner") and dtype.inner is not None:
+        field_data["element_type"] = str(dtype.inner)
+        inner_fields = getattr(dtype.inner, "fields", None)
+        if isinstance(inner_fields, list):
+            field_data["nested_fields"] = {
+                f.name: _extract_df_field_data(f.dtype) for f in inner_fields
+            }
+    elif isinstance(getattr(dtype, "fields", None), list):
+        field_data["nested_fields"] = {
+            f.name: _extract_df_field_data(
+                f.dtype,
+                series.struct.field(f.name) if series is not None else None,
+            )
+            for f in dtype.fields
+        }
+    else:
+        inner = _extract_list_inner(dtype_str)
+        if inner:
+            field_data["element_type"] = inner
+
+    return field_data
+
+
+def _extract_df_schema_entry(dtype: Any) -> Dict[str, Any]:
+    """Build SchemaDef dict entry for a Pandas/Polars/Dask column or nested dtype."""
+    dtype_str = str(dtype)
+    field_data: Dict[str, Any] = {"type": _to_canonical_type(dtype_str)}
+
+    if hasattr(dtype, "inner") and dtype.inner is not None:
+        field_data["element_type"] = _to_canonical_type(str(dtype.inner))
+        inner_fields = getattr(dtype.inner, "fields", None)
+        if isinstance(inner_fields, list):
+            field_data["fields"] = {
+                f.name: _extract_df_schema_entry(f.dtype) for f in inner_fields
+            }
+    elif isinstance(getattr(dtype, "fields", None), list):
+        field_data["fields"] = {
+            f.name: _extract_df_schema_entry(f.dtype) for f in dtype.fields
+        }
+    else:
+        inner = _extract_list_inner(dtype_str)
+        if inner:
+            field_data["element_type"] = _to_canonical_type(inner)
+
+    return field_data
+
+
+def _get_spark_fields(obj: Any) -> Optional[List[Any]]:
+    """Return Spark StructField list for a PySpark DataFrame or StructType."""
+    if hasattr(obj, "schema") and hasattr(obj.schema, "fields"):
+        return list(obj.schema.fields)
+    if hasattr(obj, "simpleString") and isinstance(getattr(obj, "fields", None), list):
+        return list(obj.fields)
+    return None
 
 
 def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
@@ -222,9 +360,10 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
             for k, v in obj.items()
         }
 
-    # PySpark DataFrame
-    if hasattr(obj, "schema") and hasattr(obj.schema, "fields"):
-        for field in obj.schema.fields:
+    # PySpark DataFrame or StructType
+    spark_fields = _get_spark_fields(obj)
+    if spark_fields is not None:
+        for field in spark_fields:
             field_data = {
                 "raw_type": field.dataType.simpleString(),
                 "comment": (
@@ -252,22 +391,14 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
 
     # Pandas / Polars / Dask DataFrame
     if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
+        null_map = _compute_dataframe_nullability(obj)
         for col in obj.columns:
-            dtype_str = str(obj[col].dtype)
-
-            field_data = {
-                "raw_type": dtype_str,
-                "comment": "",
-                "nullable": True,  # Pandas doesn't enforce NOT NULL at schema level
-            }
-
-            # Extract array element type (Polars: List[Int64])
-            if dtype_str.startswith("List"):
-                match = re.search(r"List\[(\w+)\]", dtype_str)
-                if match:
-                    field_data["element_type"] = match.group(1).lower()
-
-            extracted[str(col)] = field_data
+            series = obj[col]
+            extracted[str(col)] = _extract_df_field_data(
+                series.dtype,
+                series=series if hasattr(series, "struct") else None,
+                nullable=null_map.get(str(col), True),
+            )
 
         return extracted
 
@@ -304,9 +435,10 @@ def extract_schema(obj: Any, as_json: bool = False) -> Union[Dict[str, Any], str
         }
         return json.dumps(extracted, indent=2) if as_json else extracted
 
-    # PySpark DataFrame
-    if hasattr(obj, "schema") and hasattr(obj.schema, "fields"):
-        for field in obj.schema.fields:
+    # PySpark DataFrame or StructType
+    spark_fields = _get_spark_fields(obj)
+    if spark_fields is not None:
+        for field in spark_fields:
             dtype = field.dataType
 
             field_data = {
@@ -342,17 +474,7 @@ def extract_schema(obj: Any, as_json: bool = False) -> Union[Dict[str, Any], str
     # Pandas / Polars / Dask
     if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
         for col in obj.columns:
-            dtype_str = str(obj[col].dtype)
-
-            field_data = {"type": _to_canonical_type(dtype_str)}
-
-            # Extract array element type (Polars)
-            if dtype_str.startswith("List"):
-                match = re.search(r"List\[(\w+)\]", dtype_str)
-                if match:
-                    field_data["element_type"] = _to_canonical_type(match.group(1))
-
-            extracted[str(col)] = field_data
+            extracted[str(col)] = _extract_df_schema_entry(obj[col].dtype)
 
         return json.dumps(extracted, indent=2) if as_json else extracted
 
