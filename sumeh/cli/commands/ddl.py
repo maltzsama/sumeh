@@ -1,5 +1,6 @@
 """DDL command - Generate DDL for config tables."""
 
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -8,7 +9,7 @@ from rich import print as rprint
 from rich.console import Console
 from rich.syntax import Syntax
 
-console = Console()
+console = Console(stderr=True)
 
 
 def ddl(
@@ -29,17 +30,16 @@ def ddl(
 
         console.print(f"🔨 Generating DDL for [cyan]{table}[/cyan] ({dialect})...")
 
-        schema_value: str = schema if schema is not None else "public"
-
-        ddl_sql = SQLGenerator.generate(table, dialect, schema_value)
+        ddl_sql = SQLGenerator.generate(table, dialect, schema)
 
         if output:
             output.write_text(ddl_sql)
             console.print(f"💾 Saved: [cyan]{output}[/cyan]")
-        else:
+        elif sys.stdout.isatty():
             rprint("\n[bold]Generated DDL:[/bold]\n")
-            syntax = Syntax(ddl_sql, "sql", theme="monokai")
-            console.print(syntax)
+            rprint(Syntax(ddl_sql, "sql", theme="monokai"))
+        else:
+            print(ddl_sql)
 
     except Exception as e:
         console.print(f"[red]❌ Error: {e}[/red]")

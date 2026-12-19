@@ -258,9 +258,11 @@ def _bifurcate(
 
     describe = exp.Describe(this=source.copy()).sql(dialect="duckdb")
     columns = [row[0] for row in con.execute(describe).fetchall()]
+    # SQLGlot 28 renamed the Star exclusion argument.
+    except_key = "except_" if "except_" in exp.Star.arg_types else "except"
     star = exp.Star()
     if "_dq_errors" in columns:
-        star.set("except", [exp.column("_dq_errors")])
+        star.set(except_key, [exp.column("_dq_errors")])
 
     if structs:
         errors = exp.func(
@@ -277,7 +279,7 @@ def _bifurcate(
         inner = exp.select(star, *fail_selects).from_(source)
         flags = [exp.column(f"__sumeh_fail_{i}") for i in range(len(structs))]
         query = exp.select(
-            exp.Star(**{"except": flags}), exp.alias_(errors, "_dq_errors")
+            exp.Star(**{except_key: flags}), exp.alias_(errors, "_dq_errors")
         ).from_(inner.subquery())
     else:
         empty = sqlglot.parse_one(f"CAST([] AS {_ERROR_STRUCT_TYPE}[])", read="duckdb")

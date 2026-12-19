@@ -8,6 +8,9 @@ Covers:
 - cli/utils.py: print_summary, print_table
 """
 
+import json
+import sqlite3
+from contextlib import closing
 from unittest.mock import patch
 
 import pandas as pd
@@ -19,6 +22,7 @@ from sumeh.cli.commands.ddl import ddl
 from sumeh.cli.commands.sql import sql
 from sumeh.cli.commands.validate import validate
 from sumeh.cli.utils import print_summary, print_table
+from sumeh.config.csv import load_rules_csv
 from sumeh.core.models.validation import (
     ValidationReport,
     ValidationResult,
@@ -112,11 +116,20 @@ class TestDDLCommand:
         result = runner.invoke(ddl_app, ["all", "--dialect", "postgres"])
         assert result.exit_code == 0
 
-    def test_schema_option(self):
+    def test_sqlite_without_schema(self):
+        result = runner.invoke(ddl_app, ["rules", "-d", "sqlite"])
+        assert result.exit_code == 0, result.output
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute(result.stdout)
+            assert db.execute("SELECT COUNT(*) FROM rules").fetchone() == (0,)
+
+    def test_schema_option(self, tmp_path):
+        out = tmp_path / "rules.sql"
         result = runner.invoke(
-            ddl_app, ["rules", "--dialect", "postgres", "--schema", "dq"]
+            ddl_app, ["rules", "-d", "postgres", "--schema", "dq", "-o", str(out)]
         )
         assert result.exit_code == 0
+        assert "dq.rules" in out.read_text()
 
     def test_output_to_file(self, tmp_path):
         out = tmp_path / "tables.sql"
@@ -176,6 +189,11 @@ class TestSQLCommand:
         result = runner.invoke(sql_app, [str(rules_csv), "-d", "postgres"])
         assert result.exit_code == 0
 
+    def test_unknown_dialect(self, rules_csv):
+        result = runner.invoke(sql_app, [str(rules_csv), "-d", "bogus"])
+        assert result.exit_code == 1
+        assert "Unknown dialect 'bogus'" in result.output
+
     def test_table_option(self, rules_csv):
         result = runner.invoke(sql_app, [str(rules_csv), "--table", "stg_transactions"])
         assert result.exit_code == 0
@@ -220,6 +238,8 @@ class TestValidateCommand:
             ],
         )
         assert result.exit_code == 0
+        assert "Running validation" not in result.stdout
+        assert "Running validation" in result.stderr
 
     def test_format_json(self, data_csv, rules_csv):
         result = runner.invoke(
@@ -232,6 +252,11 @@ class TestValidateCommand:
             ],
         )
         assert result.exit_code == 0
+        summary = json.loads(result.stdout)
+        assert [r["rule_id"] for r in summary["validations"]] == [
+            rule.id for rule in load_rules_csv(rules_csv)
+        ]
+        assert "Running validation" in result.stderr
 
     def test_output_file_created(self, data_csv, rules_csv, tmp_path):
         out = tmp_path / "clean.csv"
@@ -417,15 +442,22 @@ class TestValidateEngines:
         assert result.exit_code == 0, result.output
         assert "Unknown engine" not in result.output
 
-    def test_duckdb_engine_writes_good_and_bad(self, tmp_path, dirty_csv, rules_csv):
-        good, bad = tmp_path / "good.csv", tmp_path / "bad.csv"
+    @pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb"])
+    @pytest.mark.parametrize("suffix", [".csv", ".parquet"])
+    def test_writes_good_and_bad(self, tmp_path, dirty_csv, rules_csv, engine, suffix):
+        pytest.importorskip(engine)
+        if suffix == ".parquet":
+            pytest.importorskip("pyarrow")
+        good, bad = tmp_path / f"good{suffix}", tmp_path / f"bad{suffix}"
         result = runner.invoke(
             validate_app,
             [
                 str(dirty_csv),
                 str(rules_csv),
                 "-e",
-                "duckdb",
+                engine,
+                "-f",
+                "json",
                 "-o",
                 str(good),
                 "-q",
@@ -433,9 +465,19 @@ class TestValidateEngines:
             ],
         )
         assert result.exit_code == 0, result.output
-        assert good.exists()
-        assert bad.exists()
-        assert len(pd.read_csv(good)) + len(pd.read_csv(bad)) == 3
+        read = pd.read_csv if suffix == ".csv" else pd.read_parquet
+        clean, quarantine = read(good), read(bad)
+        assert list(clean.columns) == ["user_id", "email"]
+        assert list(quarantine.columns) == ["user_id", "email", "_dq_errors"]
+        assert sorted(clean["user_id"]) == [1, 3]
+        assert list(quarantine["user_id"]) == [2]
+        errors = quarantine["_dq_errors"].iloc[0]
+        if suffix == ".csv":
+            errors = json.loads(errors)
+        assert errors[0]["field"] == "email"
+        assert errors[0]["check_type"] == "is_complete"
+        summary = json.loads(result.stdout)
+        assert errors[0]["rule_id"] == summary["validations"][0]["rule_id"]
 
     def test_fail_on_error_exits_1_without_empty_error(self, dirty_csv, rules_csv):
         result = runner.invoke(
@@ -444,6 +486,25 @@ class TestValidateEngines:
         )
         assert result.exit_code == 1
         assert "Error:" not in result.output
+
+    @pytest.mark.parametrize("option", ["-o", "-q"])
+    def test_dask_rejects_split_before_loading(
+        self, dirty_csv, rules_csv, option, tmp_path
+    ):
+        result = runner.invoke(
+            validate_app,
+            [
+                str(dirty_csv),
+                str(rules_csv),
+                "-e",
+                "dask",
+                option,
+                str(tmp_path / "out.csv"),
+            ],
+        )
+        assert result.exit_code == 1
+        assert "Dask does not support --output or --quarantine" in result.stderr
+        assert "Loading data" not in result.output
 
     def test_dask_does_not_compute_row_count(self, tmp_path, dirty_csv, monkeypatch):
         dd = pytest.importorskip("dask.dataframe")

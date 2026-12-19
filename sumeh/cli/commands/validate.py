@@ -1,5 +1,6 @@
 """Validate command - Validate data against rules."""
 
+import json
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -9,7 +10,7 @@ from rich.console import Console
 
 from sumeh.cli.utils import print_summary, print_table
 
-console = Console()
+console = Console(stderr=True)
 
 
 class Engine(str, Enum):
@@ -54,10 +55,20 @@ def _print_report(report, format: OutputFormat) -> None:
     elif format == OutputFormat.table:
         print_table(report)
     elif format == OutputFormat.json:
-        import json
-        from rich import print as rprint
+        print(json.dumps(report.summary(), indent=2))
 
-        rprint(json.dumps(report.summary(), indent=2))
+
+def _csv_quarantine(df, engine: str):
+    """Encode the nested error list as JSON for CSV only."""
+    if engine == "polars":
+        import polars as pl
+
+        items = pl.col("_dq_errors").list.eval(pl.element().struct.json_encode())
+        return df.with_columns(_dq_errors=pl.format("[{}]", items.list.join(",")))
+    if engine in ("pandas", "duckdb"):
+        return df.assign(_dq_errors=df["_dq_errors"].map(json.dumps))
+    # Spark's CSV writer already handles nested columns.
+    return df
 
 
 def _save_outputs(
@@ -77,6 +88,8 @@ def _save_outputs(
 
     if quarantine:
         console.print(f"💾 Saving quarantine: [cyan]{quarantine}[/cyan]")
+        if quarantine.suffix.lower() == ".csv":
+            bad_df = _csv_quarantine(bad_df, engine)
         save_data(bad_df, quarantine, engine=engine)
         _print_rows("Saved", bad_df, engine)
 
@@ -111,6 +124,9 @@ def validate(
         sumeh validate data.csv rules.csv -o clean.csv -q quarantine.csv
     """
     try:
+        if engine == Engine.dask and (output or quarantine):
+            raise ValueError("Dask does not support --output or --quarantine.")
+
         # Import modules
         from sumeh.core.io import load_data
         from sumeh.config.csv import load_rules_csv

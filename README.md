@@ -887,6 +887,10 @@ sumeh ddl schema_registry --dialect bigquery
 sumeh ddl all --dialect postgres --schema dq_framework --output tables.sql
 ```
 
+`validate --format json` writes the report to stdout and progress to stderr, so you can redirect the report to a file. For Pandas, Polars and DuckDB, each `_dq_errors` cell in a quarantine CSV contains a JSON array. Parquet keeps the nested values. Dask supports validation only and rejects `--output` and `--quarantine`.
+
+When you pipe `sumeh ddl rules --dialect sqlite`, stdout contains executable SQL. Use `--schema` to qualify the table name explicitly.
+
 ---
 
 ## Architecture
