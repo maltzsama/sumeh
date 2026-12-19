@@ -27,8 +27,13 @@ def sql(
         sumeh sql rules.csv -t users -d snowflake -o validation.sql
     """
     try:
+        from sqlglot import Dialect
+
         from sumeh.config.csv import load_rules_csv
         from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+
+        # Check the dialect before the table parser can mask it as a bad name.
+        Dialect.get_or_raise(dialect)
 
         # Load rules
         console.print(f"📋 Loading rules: [cyan]{rules_file}[/cyan]")
