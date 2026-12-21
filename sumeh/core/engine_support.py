@@ -115,8 +115,6 @@ def merge_results(
     If it does not (an engine dropped or added results), the pre-built
     results are appended at the end instead.
     """
-    if not prebuilt:
-        return list(executed)
     if len(executed) + len(prebuilt) != total_rules:
         return [*executed, *(r for _, r in prebuilt)]
 
