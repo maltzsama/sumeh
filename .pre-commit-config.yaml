@@ -1,0 +1,16 @@
+# Optional for contributors: pip install pre-commit &&
+#   pre-commit install --install-hooks --hook-type pre-commit --hook-type commit-msg
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+      - id: ruff-format
+
+  - repo: local
+    hooks:
+      - id: commit-message-convention
+        name: Conventional Commit message
+        entry: python3 .github/scripts/check_conventions.py --commit-msg-file
+        language: system
+        stages: [commit-msg]
