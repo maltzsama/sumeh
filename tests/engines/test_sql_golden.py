@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import sqlglot
 
+from sumeh.core import clock
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.compiler import compile_rules_to_sql
 from sumeh.engines.sql_core.identifiers import count_query, table_sql
@@ -25,6 +26,8 @@ from sumeh.generators.ddl import SQLGenerator
 from sumeh.generators.transpiler import transpile
 
 GOLDEN = Path(__file__).parent / "data" / "sql_golden.json"
+# The committed SQL includes this date in the relative-date predicates.
+GOLDEN_TODAY = "2026-12-16"
 
 DIALECTS = [
     "duckdb",
@@ -114,6 +117,11 @@ def _try(fn, *args):
 
 
 def build_cases() -> dict:
+    with clock.frozen_today(GOLDEN_TODAY):
+        return _build_cases()
+
+
+def _build_cases() -> dict:
     cases: dict = {}
     rules = _rules()
     filtered = _rules(with_filter=True)
@@ -218,11 +226,11 @@ def _same_ast(key: str, got: str, want: str) -> bool:
         return False
 
 
-_SAMPLE = """
+_SAMPLE = f"""
     CREATE SCHEMA IF NOT EXISTS sales;
     CREATE TABLE orders AS
     SELECT * FROM (VALUES
-        (1, 'ann', 10.0, 5, 5, 'a', 'x@y.com', 'EU', CAST(current_date AS VARCHAR)),
+        (1, 'ann', 10.0, 5, 5, 'a', 'x@y.com', 'EU', '{GOLDEN_TODAY}'),
         (2, 'bob', -3.5, 1, 2, 'b', 'bad', 'EU', '2024-03-04'),
         (3, NULL, 250.0, 7, 7, 'z', NULL, 'US', '2025-01-01'),
         (3, 'cy', 1000000.0, 2, 3, 'c', 'q@w.com', NULL, 'not a date'),
