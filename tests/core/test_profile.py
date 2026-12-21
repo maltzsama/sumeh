@@ -132,12 +132,6 @@ class TestDataProfilerStructure:
         result = DataProfiler.profile(df, engine)
         assert result["table_stats"]["sampled"] is False
 
-    def test_sampled_true_when_fraction_given(self):
-        df = make_numeric_df()
-        report = make_report([], total_rows=5)
-        engine = make_engine_mock(report)
-        result = DataProfiler.profile(df, engine, sample_size=0.5)
-        assert result["table_stats"]["sampled"] is True
 
     def test_engine_validate_called(self):
         df = make_numeric_df()
@@ -352,3 +346,33 @@ class TestSampleDf:
             DataProfiler._sample_df(mock_df, 0.5)
         except Exception:
             pass  # acceptable — mock not fully set up for polars path
+
+
+@pytest.mark.parametrize("engine_name", ["pandas", "polars"])
+@pytest.mark.parametrize("rows", [3, 10, 100, 1000])
+def test_profile_reports_exact_null_count(engine_name, rows):
+    if engine_name == "polars":
+        pl = pytest.importorskip("polars")
+        from sumeh.engines import polars as engine
+
+        frame = pl.DataFrame({"a": [None] + [1.0] * (rows - 1)})
+    else:
+        from sumeh.engines import pandas as engine
+
+        frame = pd.DataFrame({"a": [None] + [1.0] * (rows - 1)})
+
+    profile = DataProfiler.profile(frame, engine)
+    assert profile["column_profiles"]["a"]["null_count"] == 1
+
+
+@pytest.mark.parametrize(
+    ("rows", "fraction", "expected_rows", "sampled"),
+    [(2, None, 2, False), (2, 1.0, 2, False), (2, 0.9, 2, False), (10, 0.5, 5, True)],
+)
+def test_profile_sets_sampled_when_rows_were_dropped(rows, fraction, expected_rows, sampled):
+    from sumeh.engines import pandas as engine
+
+    frame = pd.DataFrame({"a": range(rows)})
+    stats = DataProfiler.profile(frame, engine, sample_size=fraction)["table_stats"]
+    assert stats["total_rows"] == expected_rows
+    assert stats["sampled"] is sampled
