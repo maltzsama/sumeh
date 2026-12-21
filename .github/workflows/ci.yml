@@ -153,21 +153,55 @@ jobs:
       - name: Run tests
         run: pytest tests/
 
+  conventions:
+    name: Commit and PR conventions
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check commit messages and PR title
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_RANGE: origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }}
+        run: python3 .github/scripts/check_conventions.py
+
   ci-ok:
     name: CI OK
-    needs: [lint, test, pyspark, min-versions]
+    needs: [lint, test, pyspark, min-versions, conventions]
     if: always()
     runs-on: ubuntu-latest
 
     steps:
       - name: Check required jobs
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          PYSPARK: ${{ needs.pyspark.result }}
+          MIN_VERSIONS: ${{ needs.min-versions.result }}
+          CONVENTIONS: ${{ needs.conventions.result }}
+          EVENT: ${{ github.event_name }}
         run: |
-          echo "Job results: $RESULTS"
-          for r in $RESULTS; do
-            if [ "$r" != "success" ]; then
-              echo "At least one required job did not succeed"
-              exit 1
-            fi
+          echo "lint=$LINT test=$TEST pyspark=$PYSPARK min-versions=$MIN_VERSIONS conventions=$CONVENTIONS event=$EVENT"
+          ok=1
+          for r in "$LINT" "$TEST" "$PYSPARK" "$MIN_VERSIONS"; do
+            [ "$r" = "success" ] || ok=0
           done
+          # The conventions job only runs on pull requests: required there,
+          # expected to be skipped on pushes.
+          if [ "$EVENT" = "pull_request" ]; then
+            [ "$CONVENTIONS" = "success" ] || ok=0
+          else
+            [ "$CONVENTIONS" = "success" ] || [ "$CONVENTIONS" = "skipped" ] || ok=0
+          fi
+          if [ "$ok" != "1" ]; then
+            echo "At least one required job did not succeed"
+            exit 1
+          fi

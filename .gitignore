@@ -362,6 +362,7 @@ GitHub.sublime-settings
 [Ll]ib64
 [Ll]ocal
 [Ss]cripts
+!/.github/scripts/
 pyvenv.cfg
 pip-selfcheck.json
 
