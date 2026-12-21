@@ -104,7 +104,7 @@ Use the pull request template. State what changed and why, close the issue with 
 
    Do not merge `main` into your branch: merge commits from `main` make the history noisy and are not accepted.
 4. Do not squash your commits into one just to tidy up: the individual Conventional Commits are what release-please reads. Squash merges are never used on this repository; maintainers merge with a merge commit.
-5. Leave **"Allow edits by maintainers"** enabled on the PR so maintainers can push small fixes or rebase for you.
+5. Leave **"Allow edits by maintainers"** enabled on the PR so maintainers can push small fixes if needed. Keeping the branch rebased onto `main` is the author's job.
 6. Keep a PR to one logical change. Open separate PRs for unrelated work.
 
 Maintainers review and merge. Please do not mark conversations as resolved on behalf of a reviewer.
