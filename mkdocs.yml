@@ -55,6 +55,7 @@ nav:
   - Home: 
     - index.md
     - Changelog: CHANGELOG.md
+    - Contributing: CONTRIBUTING.md
     - License: LICENSE.md
   - Quickstart: quickstart.md
   - CLI: sumeh/cli.md

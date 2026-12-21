@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest a new check type, engine capability or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and what is missing today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: For a new check type, describe its semantics (null handling, edge cases) and example rules.
+    validations:
+      required: true
+  - type: dropdown
+    id: engines
+    attributes:
+      label: Engines concerned
+      multiple: true
+      options:
+        - all engines
+        - pandas
+        - polars
+        - pyspark
+        - dask
+        - duckdb
+        - bigquery
+        - snowflake
+        - redshift
+        - athena
+        - trino
+        - doris
+        - pyflink
+        - ray
+        - core / CLI / config
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this
