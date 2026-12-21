@@ -1112,32 +1112,17 @@ Generate this DDL for any dialect with `sumeh ddl rules --dialect <dialect>`.
 
 ## Contributing
 
+Contributions are welcome. Read the [contributing guide](https://github.com/maltzsama/sumeh/blob/main/CONTRIBUTING.md) for setup, quality gates, the commit convention, the pull request workflow, how to add a check type, and how releases work. AI coding agents should also read [AGENTS.md](https://github.com/maltzsama/sumeh/blob/main/AGENTS.md).
+
+Quick start:
+
 ```bash
 git clone https://github.com/maltzsama/sumeh.git
 cd sumeh
-pip install -e ".[dev,polars,duckdb,dask,pyspark]"
-
-# All tests
-pytest
-
-# Engine-specific
-pytest tests/engines/test_pandas.py  -v
-pytest tests/engines/test_polars.py  -v
-pytest tests/engines/test_duckdb.py  -v
-pytest tests/engines/test_pyspark.py -v
-
-# The README and quickstart examples are executed as tests
-pytest tests/docs -v
+uv venv -p 3.12 && source .venv/bin/activate
+uv pip install -e ".[dev,polars,duckdb,dask]"
+ruff check . && mypy sumeh/ --ignore-missing-imports && pytest tests/
 ```
-
-To add a new rule:
-
-1. Add the definition to `sumeh/core/rules/manifest.json`
-2. Implement an `Analyzer` in the target engine's `analyzers.py`
-3. Register it in the engine's `registry.py`
-4. Write tests
-
-Examples in `README.md` and `docs/quickstart.md` are run by `tests/docs/test_readme_examples.py`. A ```` ```python ```` block that cannot run in CI (cloud credentials, a cluster, files that do not exist) must be preceded by a `<!-- skip-test: reason -->` line; it is then only compiled and its `sumeh.<engine>.validate(...)` keyword arguments are checked against the real signature.
 
 ### Releasing
 
