@@ -245,3 +245,28 @@ def test_ddl_schema_is_validated_and_rendered():
     assert "CREATE TABLE dq.rules" in ddl
     with pytest.raises(ValueError):
         SQLGenerator.generate("rules", "postgres", schema="dq; DROP TABLE x")
+
+ODD_FIELDS = ["a.b", 'q"q', "o'o", "a;b", "(SELECT 1)", "has space"]
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "bigquery", "snowflake", "trino"])
+@pytest.mark.parametrize("field", ODD_FIELDS)
+def test_field_is_one_quoted_identifier_not_parsed_as_sql(field, dialect):
+    sql = compile_rules_to_sql(
+        [RuleDefinition(field=field, check_type="is_complete")], "t", dialect=dialect
+    )[0]
+    quote = "`" if dialect == "bigquery" else '"'
+    escaped = field.replace(quote, quote * 2) if quote in field else field
+    assert f"COUNT({quote}{escaped}{quote})" in sql
+
+
+@pytest.mark.parametrize("field", ODD_FIELDS)
+def test_duckdb_runs_rules_on_columns_with_odd_names(field):
+    con = duckdb.connect()
+    quoted = '"' + field.replace('"', '""') + '"'
+    con.execute(f"CREATE TABLE t ({quoted} INTEGER)")
+    con.execute("INSERT INTO t VALUES (1), (2), (NULL)")
+    sql = compile_rules_to_sql(
+        [RuleDefinition(field=field, check_type="is_complete")], "t", dialect="duckdb"
+    )[0]
+    assert con.execute(sql).fetchone()[0] == pytest.approx(2 / 3)

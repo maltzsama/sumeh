@@ -28,9 +28,15 @@ from sumeh.engines.sql_core.dialects import _int_part, calendar_check
 
 
 def _to_col(field: str) -> exp.Column:
-    """Safely converts string field to Column expression."""
-    # sqlglot 30 widens the return type (Column | Dot); a plain name is a Column
-    return cast(exp.Column, exp.to_column(field))
+    """
+    Converts a field name to a Column expression.
+
+    The field is one opaque column name, never a SQL expression: names with
+    ``.``, ``;``, quotes, spaces or parentheses are quoted as a single
+    identifier instead of being parsed (``exp.to_column`` would split ``a.b``
+    into table and column, or splice ``(SELECT 1)`` into the query).
+    """
+    return exp.Column(this=exp.to_identifier(field))
 
 
 def _pass_rate(condition: exp.Expression) -> exp.Expression:
