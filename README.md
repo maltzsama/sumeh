@@ -499,7 +499,8 @@ from sumeh.config.csv import load_rules_csv
 rules = load_rules_csv("rules.csv")
 ```
 
-Values are parsed to the right Python type (number, JSON list, date). Lists must be valid JSON, so strings inside them use double quotes (escaped as `""` in CSV). Multi-column fields use the `"[col1,col2]"` notation. `tolerance`, `id` (or `rule_id`) and `filter` are optional columns.
+Rules CSV files use UTF-8, accept a BOM, and match headers without case or surrounding spaces. The `field` and `check_type` columns are required.
+Values are parsed to the right Python type (number, JSON list, date). Use JSON-quoted text for strings such as numeric-looking codes that should stay text. Bare integer codes with leading zeros also stay text. The optional `execute` column preserves disabled rules across saves. Lists must be valid JSON, so strings inside them use double quotes (escaped as `""` in CSV). Multi-column fields use the `"[col1,col2]"` notation. `tolerance`, `id` (or `rule_id`) and `filter` are optional columns.
 
 ---
 
