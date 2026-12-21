@@ -35,6 +35,7 @@ class DataProfiler:
         start_time = time.time()
 
         # 1. Apply sampling if requested
+        input_df = df_target
         if sample_size and 0 < sample_size < 1.0:
             df_target = DataProfiler._sample_df(df_target, sample_size)
 
@@ -71,9 +72,14 @@ class DataProfiler:
         report = engine_module.validate(df_target, profiling_rules)
 
         # 5. Format results into structured JSON
-        return DataProfiler._format_output(
-            report, schema_info, start_time, sampled=bool(sample_size)
-        )
+        sampled = False
+        if df_target is not input_df and report.total_rows is not None:
+            if hasattr(input_df, "rdd") or hasattr(input_df, "random_sample"):
+                input_rows = input_df.count()
+            else:
+                input_rows = len(input_df)
+            sampled = report.total_rows < input_rows
+        return DataProfiler._format_output(report, schema_info, start_time, sampled)
 
     @staticmethod
     def _format_output(
@@ -115,7 +121,7 @@ class DataProfiler:
                 try:
                     # Handle potential None from Spark/Ray
                     rate = float(val) if val is not None else 0.0
-                    column_profiles[col]["null_count"] = int(
+                    column_profiles[col]["null_count"] = round(
                         report.total_rows * (1 - rate)
                     )
                 except (TypeError, ValueError):
