@@ -485,3 +485,50 @@ class TestDuckDBColumnsOrderIndex:
         assert list(good.columns) == ["k", "x", "s"]
         assert list(bad.columns) == ["k", "x", "s", "_dq_errors"]
         assert all(isinstance(e, dict) for errs in bad["_dq_errors"] for e in errs)
+
+
+class TestDuckDBBrokenRuleIsolation:
+    """A rule that cannot be evaluated is an ERROR on its own (#65 item 3)."""
+
+    @staticmethod
+    def _frame() -> pd.DataFrame:
+        return pd.DataFrame({"a": [1.0, 2.0, None]})
+
+    @staticmethod
+    def _rules() -> list:
+        return [
+            RuleDefinition(field="a", check_type="is_complete"),
+            RuleDefinition(field="a", check_type="satisfies", value="a"),
+        ]
+
+    @pytest.mark.parametrize("bifurcate", [False, True])
+    def test_non_boolean_satisfies_is_error_only_for_that_rule(self, bifurcate):
+        report = duckdb_validate(self._frame(), self._rules(), bifurcate=bifurcate)
+        assert report.error_message is None
+        assert [r.status for r in report.results] == [
+            ValidationStatus.FAIL,
+            ValidationStatus.ERROR,
+        ]
+        assert report.results[1].message.startswith("Error:")
+
+    def test_same_status_as_pandas(self):
+        p = pandas_validate(self._frame(), self._rules())
+        d = duckdb_validate(self._frame(), self._rules(), bifurcate=True)
+        assert [r.status for r in d.results] == [r.status for r in p.results]
+
+    def test_broken_rule_is_left_out_of_the_split(self):
+        good, bad = duckdb_validate(
+            self._frame(), self._rules(), bifurcate=True
+        ).split()
+        assert good["a"].tolist() == [1.0, 2.0]
+        assert bad["a"].isna().tolist() == [True]
+        errors = [e for errs in bad["_dq_errors"] for e in errs]
+        assert [e["check_type"] for e in errors] == ["is_complete"]
+
+    def test_valid_satisfies_still_runs(self):
+        rules = [RuleDefinition(field="a", check_type="satisfies", value="a > 1")]
+        report = duckdb_validate(self._frame(), rules, bifurcate=True)
+        assert report.results[0].status == ValidationStatus.FAIL
+        good, bad = report.split()
+        assert good["a"].tolist() == [2.0]
+        assert len(bad) == 2

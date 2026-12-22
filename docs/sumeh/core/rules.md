@@ -139,7 +139,9 @@ such as `age > 0` with a missing `age`) fail it, on every engine. Write
 `age IS NULL OR age > 0` to let missing values through. The condition is parsed
 with SQLGlot and evaluated as SQL, never as Python: by the engine on the SQL
 engines, `pl.sql_expr` on polars, `F.expr` on pyspark and DuckDB on pandas and
-dask (`pip install 'sumeh[duckdb]'`). Sanitizing the condition is the caller's
+dask (`pip install 'sumeh[duckdb]'`). A condition that is not boolean (for
+example `value: "a"` on a numeric column) is an `ERROR` for that rule only, and
+every other rule is still reported. Sanitizing the condition is the caller's
 responsibility.
 
 **J. `has_entropy`** (DataFrame engines). The Shannon entropy in bits
