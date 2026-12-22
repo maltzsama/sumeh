@@ -35,6 +35,22 @@ CLEAN_ROWS = [
 ]
 
 
+@pytest.mark.parametrize("engine", ["pandas", "duckdb"])
+def test_split_empty_batch(engine):
+    frame = pd.DataFrame({"x": pd.Series([], dtype=float)})
+    rules = [RuleDefinition(field="x", check_type="is_complete")]
+    if engine == "duckdb":
+        report = duckdb_validate(frame, rules, bifurcate=True)
+    else:
+        report = pandas_validate(frame, rules)
+
+    good, bad = report.split()
+
+    assert good.empty and bad.empty
+    assert list(good.columns) == ["x"]
+    assert list(bad.columns) == ["x", "_dq_errors"]
+
+
 def _rules():
     return [
         RuleDefinition(field="x", check_type="is_positive"),

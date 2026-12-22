@@ -27,8 +27,11 @@ class ValidatedDuckDBDataFrame:
         if error_column not in self._df.columns:
             raise ValueError(f"Column '{error_column}' not found in DataFrame")
 
-        has_errors = self._df[error_column].map(
-            lambda errs: errs is not None and len(errs) > 0
+        # Keep the row mask boolean even when there are no errors to map.
+        has_errors = (
+            self._df[error_column]
+            .map(lambda errs: errs is not None and len(errs) > 0)
+            .astype(bool)
         )
         good_df = self._df[~has_errors].drop(columns=[error_column]).copy()
         bad_df = self._df[has_errors].copy()
