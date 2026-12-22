@@ -18,7 +18,12 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
-from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
+from sumeh.core.engine_support import (
+    field_label,
+    merge_results,
+    partition_by_level,
+    split_skipped,
+)
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pyspark.dataframe import ValidatedSparkDataFrame
 from sumeh.engines.pyspark.registry import (
@@ -114,7 +119,7 @@ def _status_result(
         level=level,
         category=rule.category or "unknown",
         check_type=rule.check_type,
-        field=str(rule.field),
+        field=field_label(rule.field),
         status=ValidationStatus.ERROR,
         message=message,
     )
@@ -283,7 +288,7 @@ def _build_errors_column(
         values = (
             result.rule_id,
             result.check_type,
-            result.field,
+            field_label(result.field),
             result.category,
             result.expected_value,
             result.actual_value,

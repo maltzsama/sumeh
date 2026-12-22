@@ -7,7 +7,7 @@ of the engine. :func:`merge_results` puts the pre-built results back in the
 position of the original rule list.
 """
 
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple, Union
 
 from sumeh.core.models.validation import (
     ValidationLevel,
@@ -18,6 +18,17 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 
 SKIPPED_MESSAGE = "Skipped: execute=False"
 FILTER_UNSUPPORTED_MESSAGE = "per-rule filter is only supported by SQL engines"
+
+
+def field_label(field: Union[str, Sequence[str], None]) -> str:
+    """Canonical text for a rule's ``field``.
+
+    Multi-column rules carry a list; every engine reports it as the
+    comma-joined column names (``"k,s"``), never as the Python repr.
+    """
+    if isinstance(field, (list, tuple)):
+        return ",".join(str(f) for f in field)
+    return str(field)
 
 
 def _level_of(rule: RuleDefinition) -> ValidationLevel:
@@ -37,7 +48,7 @@ def build_result(
         level=level or _level_of(rule),
         category=rule.category or "unknown",
         check_type=rule.check_type,
-        field=str(rule.field),
+        field=field_label(rule.field),
         status=status,
         message=message,
     )

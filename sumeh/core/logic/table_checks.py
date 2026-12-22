@@ -24,6 +24,7 @@ import json
 import math
 from typing import Any, Iterable
 
+from sumeh.core.engine_support import field_label
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 
@@ -44,7 +45,7 @@ def entropy_metric(
     value = float(entropy)
     return MetricResult(
         metric_type="aggregation",
-        field=str(rule.field),
+        field=field_label(rule.field),
         value=value,
         total_rows=total_rows,
         affected_row_ids=[],
@@ -82,7 +83,7 @@ def schema_metric(df: Any, rule: RuleDefinition) -> MetricResult:
     report = validate(df, expected)
     return MetricResult(
         metric_type="schema",
-        field=str(rule.field),
+        field=field_label(rule.field),
         value=1.0 if report.passed else 0.0,
         total_rows=0,
         affected_row_ids=[],

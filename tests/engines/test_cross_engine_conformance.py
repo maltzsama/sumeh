@@ -132,10 +132,29 @@ def _run_pyspark(rule, spark):
     return report, report.split()[1]
 
 
+def _error_fields(bad, rule_id):
+    """Distinct ``field`` values in the bad frame's _dq_errors for ``rule_id``."""
+    if hasattr(bad, "toPandas"):  # pyspark
+        bad = bad.toPandas()
+    elif hasattr(bad, "to_pandas"):  # polars
+        bad = bad.to_pandas()
+    return {
+        e["field"]
+        for errors in bad["_dq_errors"]
+        for e in errors
+        if e["rule_id"] == rule_id
+    }
+
+
 def _check(report, bad, name):
-    _, _, _, rate, failing = CASES[name]
+    _, field, _, rate, failing = CASES[name]
     (result,) = report.results
     assert result.status != ValidationStatus.ERROR, result.message
+    # A multi-column field is reported comma-joined, never as a Python list repr
+    label = ",".join(field) if isinstance(field, list) else field
+    assert result.field == label
+    if bad is not None and failing:
+        assert _error_fields(bad, name) == {label}
     assert result.pass_rate == pytest.approx(rate)
     expected_status = ValidationStatus.PASS if rate >= 1.0 else ValidationStatus.FAIL
     assert result.status == expected_status

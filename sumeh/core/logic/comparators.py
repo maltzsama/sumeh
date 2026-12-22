@@ -8,6 +8,7 @@ import math
 import warnings
 from typing import Any, Optional
 
+from sumeh.core.engine_support import field_label
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.models.validation import (
     ValidationResult,
@@ -57,7 +58,7 @@ class CompletenessConstraint:
             level=ValidationLevel.ROW,
             category=rule.category or "completeness",
             check_type=rule.check_type,
-            field=str(rule.field),
+            field=field_label(rule.field),
             status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
             pass_rate=metric.value,
             expected_value=threshold,
@@ -114,7 +115,7 @@ class MultiFieldCompletenessConstraint:
             level=ValidationLevel.ROW,
             category=rule.category or "completeness",
             check_type=rule.check_type,
-            field=metric.field,
+            field=field_label(metric.field),
             status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
             pass_rate=metric.value,
             expected_value=threshold,
@@ -167,7 +168,7 @@ class UniquenessConstraint:
             level=ValidationLevel.ROW,
             category=rule.category or "uniqueness",
             check_type=rule.check_type,
-            field=str(rule.field),
+            field=field_label(rule.field),
             status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
             pass_rate=metric.value,
             expected_value=threshold,
@@ -224,7 +225,7 @@ class GenericConstraint:
             level=ValidationLevel.ROW,
             category=rule.category or "validation",
             check_type=rule.check_type,
-            field=str(rule.field),
+            field=field_label(rule.field),
             status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
             pass_rate=metric.value,
             expected_value=threshold,
@@ -300,7 +301,7 @@ class AggregationConstraint:
             level=ValidationLevel.TABLE,
             category=rule.category or "aggregation",
             check_type=rule.check_type,
-            field=str(rule.field),
+            field=field_label(rule.field),
             status=status,
             pass_rate=1.0 if passed else 0.0,
             expected_value=expected,
@@ -423,7 +424,7 @@ class SchemaConstraint:
             level=ValidationLevel.TABLE,
             category=rule.category or "schema",
             check_type=rule.check_type,
-            field=str(rule.field),
+            field=field_label(rule.field),
             status=ValidationStatus.PASS if passed else ValidationStatus.FAIL,
             pass_rate=1.0 if passed else 0.0,
             expected_value="schema",

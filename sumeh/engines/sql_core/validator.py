@@ -12,6 +12,7 @@ from sumeh.core.models.validation import (
     ValidationResult,
     ValidationStatus,
 )
+from sumeh.core.engine_support import field_label
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.sql_core.registry import get_analyzer, get_constraint
 
@@ -93,7 +94,7 @@ def validate_results(
 
             metric_obj = MetricResult(
                 metric_type=rule.check_type,
-                field=str(rule.field),
+                field=field_label(rule.field),
                 value=val_float,  # type: ignore[arg-type]
                 total_rows=total_rows,
                 affected_row_ids=[],  # SQL aggregation doesn't return IDs
@@ -117,7 +118,7 @@ def validate_results(
                     rule_id=r_id,
                     level=ValidationLevel.ROW,  # Default assumption
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Validation error: {str(e)}",
                 )

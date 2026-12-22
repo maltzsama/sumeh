@@ -18,7 +18,12 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
-from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
+from sumeh.core.engine_support import (
+    field_label,
+    merge_results,
+    partition_by_level,
+    split_skipped,
+)
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pandas.dataframe import ValidatedPandasDataFrame
 from sumeh.engines.pandas.registry import get_analyzer, get_constraint
@@ -107,7 +112,7 @@ def _build_error_column(
                 {
                     "rule_id": str(getattr(result, "rule_id", "")),
                     "check_type": str(result.check_type),
-                    "field": str(result.field),
+                    "field": field_label(result.field),
                     "category": str(result.category),
                     "expected": str(result.expected_value),
                     "actual": str(result.actual_value),
@@ -211,7 +216,7 @@ def _create_skipped_result(
         level=ValidationLevel[level],
         category=rule.category or "unknown",
         check_type=rule.check_type,
-        field=str(rule.field),
+        field=field_label(rule.field),
         status=ValidationStatus.ERROR,
         message=f"Skipped: {reason}",
     )
@@ -225,7 +230,7 @@ def _create_error_result(
         level=ValidationLevel[level],
         category=rule.category or "unknown",
         check_type=rule.check_type,
-        field=str(rule.field),
+        field=field_label(rule.field),
         status=ValidationStatus.ERROR,
         message=message,
     )
