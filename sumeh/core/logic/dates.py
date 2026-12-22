@@ -12,9 +12,10 @@ import datetime
 import re
 from typing import Any
 
-# ``YYYY-MM-DD`` then optionally ``T``/space, time and offset.
+# ``YYYY-MM-DD`` then optionally ``T``/space, time and offset. The year runs
+# from 0001 to 9999: year 0000 is not a valid date on any engine.
 ISO_DATE_REGEX = (
-    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"^(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-[0-9]{2}-[0-9]{2}"
     r"([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.,][0-9]+)?)?"
     r"( ?(Z|[+-][0-9]{2}(:?[0-9]{2})?))?)?$"
 )
@@ -39,6 +40,7 @@ WEEKDAY_NUMBERS = {
     "is_on_saturday": 5,
     "is_on_sunday": 6,
 }
+
 
 def parse_iso_date(value: Any) -> datetime.date:
     """

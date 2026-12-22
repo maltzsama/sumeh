@@ -23,6 +23,14 @@ names, `"k,s"`, in both `ValidationResult.field` and `_dq_errors[].field`.
 `is_in`, `not_contained_in`, `not_in` and `has_pattern`. Completeness is the job
 of `is_complete`.
 
+A `str` value is compared as text. The compiler of the SQL engines knows no
+column types, so `is_greater_than` with `"10"` on a numeric column is
+`col > '10'` and follows the warehouse (an implicit cast on DuckDB, an error on
+BigQuery or Trino); pandas compares a number with text as not equal. Pass a
+number for a numeric column. The rule loaders (`from_dict`, CSV, YAML) already
+turn numeric text such as `"10"` into `10`; only a `RuleDefinition` built in
+Python keeps the string.
+
 The `value` of the membership rules must be a list; a scalar (for example the
 string `"a,b"`) is an `ERROR` on every engine. `None` entries in the list are
 ignored (they match nothing, because `NULL` rows already pass), so
@@ -92,7 +100,9 @@ follows the same `NULL` rule.
   other value rules. A non-null value that cannot be parsed as a date **fails**;
   it is never turned into `NULL` and passed.
 - *Range.* Every date from `0001-01-01` to `9999-12-31` is valid and is compared
-  by calendar date, in every engine; values outside the nanosecond range of
+  by calendar date, in every engine. Year `0000` is not a valid date: such a
+  value fails the row on every engine (it is never an `ERROR`), for
+  `validate_date_format` and for all the date rules. Values outside the nanosecond range of
   pandas (before 1677 or after 2262) are not errors.
 - *Calendar date.* Comparisons use the calendar date of the value. For tz-aware
   values this is the date in the value's own timezone (the wall-clock date),
@@ -133,7 +143,8 @@ value rules in A and G; a non-null value that does not match the format fails.
 The SQL engines used to fail `NULL` rows for this rule. The ISO format
 (`%Y-%m-%d`, also used when `value` is empty) is the one of the other date rules
 in G: it also accepts a time and an offset after the date
-(`2024-02-29T10:00:00Z`). Native date and datetime values are checked as their
+(`2024-02-29T10:00:00Z`; the time itself is not range-checked), and rejects
+`2024-1-1`, `2026/01/15`, `2024-02-30` and year `0000`, on every engine. Native date and datetime values are checked as their
 text, `YYYY-MM-DD` and `YYYY-MM-DD HH:MM:SS`; for any format but ISO, check text
 columns. The SQL engines build an anchored regular expression and a calendar
 guard from the format (no dialect-specific parsing), so every engine agrees.

@@ -532,14 +532,11 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
     Checks that a column holds dates written in the format of ``rule.value``
     (a ``strftime`` pattern, see :mod:`sumeh.core.logic.date_format`).
 
-    ISO (``%Y-%m-%d``, also the default when no format is given): the value
-    can be safely parsed as a DATE, like every other date rule. Transpiles to:
-        BigQuery  → NOT SAFE_CAST(col AS DATE) IS NULL
-        DuckDB    → NOT TRY_CAST(col AS DATE) IS NULL
-        Snowflake → NOT TRY_TO_DATE(CAST(col AS VARCHAR)) IS NULL
-        Trino     → NOT TRY_CAST(col AS DATE) IS NULL
-        Redshift  → regex + calendar guard before CAST (no TRY_CAST)
-    (see ``dialects.adapt_for_dialect``).
+    ISO (``%Y-%m-%d``, also the default when no format is given): the same
+    guarded calendar path as every other date rule (``_calendar_day``): the ISO
+    regex (year 0001 to 9999, optional time and offset) and a safe parse of the
+    10-character date prefix, so ``2024-1-1``, ``2026/01/15``, ``2024-02-30``
+    and year ``0000`` fail on every dialect and nothing raises.
 
     Any other format: the whole text must match the pattern and spell an
     existing date (anchored regex + calendar guard, see
@@ -557,8 +554,7 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
             return _ignore_null(
                 format_pass_condition(col, parse_format(rule.value)), col
             )
-        try_cast = exp.TryCast(this=col.copy(), to=exp.DataType.build("date"))
-        is_null = exp.Is(this=try_cast, expression=exp.Null())
+        is_null = exp.Is(this=_calendar_day(col), expression=exp.Null())
         return _ignore_null(exp.Not(this=is_null), col)
 
 

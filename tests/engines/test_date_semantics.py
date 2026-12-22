@@ -427,3 +427,84 @@ def test_date32_and_arrow_timestamp_columns_do_not_error(engine):
     assert _wide_pass_rate(engine, pd.DataFrame({"d": stamp}), rule) == pytest.approx(
         2 / 3
     )
+
+
+# --- year 0000 and the ISO format of validate_date_format (#69, #70) ------------
+
+
+def _text_pass_rate(engine, values, rule, spark):
+    pdf = pd.DataFrame({"d": pd.Series(values, dtype="object")})
+    if engine != "pyspark":
+        return _wide_pass_rate(engine, pdf, rule)
+    from sumeh.engines.pyspark import validate
+
+    sdf = spark.createDataFrame([(v,) for v in values], schema="d string")
+    result = validate(sdf, [rule]).results[0]
+    assert result.status != ValidationStatus.ERROR, result.message
+    return result.pass_rate
+
+
+YEAR_ZERO = [
+    "0000-01-01",
+    "0000-12-31 10:00:00",
+    "0001-01-01",
+    "2024-06-14",
+    None,
+]
+YEAR_ZERO_CASES = {
+    "validate_date_format": ("validate_date_format", "%Y-%m-%d"),
+    "validate_date_format_default": ("validate_date_format", None),
+    "is_past_date": ("is_past_date", None),
+    "is_date_after": ("is_date_after", "1000-01-01"),
+    "is_date_before": ("is_date_before", "2999-01-01"),
+    "is_date_between": ("is_date_between", ["1000-01-01", "2999-01-01"]),
+    "is_on_weekday": ("is_on_weekday", None),
+}
+
+
+@pytest.mark.parametrize("name", list(YEAR_ZERO_CASES))
+@pytest.mark.parametrize("engine", ENGINES + ["pyspark"])
+def test_year_zero_is_not_a_valid_date(engine, name, spark):
+    check, value = YEAR_ZERO_CASES[name]
+    if engine == "ray" and check == "validate_date_format":
+        pytest.skip("ray does not advertise validate_date_format")
+    rule = RuleDefinition(
+        id=name, field="d", check_type=check, value=value, threshold=1.0
+    )
+    rate = _text_pass_rate(engine, YEAR_ZERO, rule, spark)
+    # 2 of the 5 rows have year 0000 and fail; the NULL passes. The bound of
+    # is_date_after / is_date_between (1000-01-01) also fails 0001-01-01.
+    # (pyspark cannot build a literal for a year below 1000, so the bounds
+    # stay above it.) is_on_weekday: 0001-01-01 is a Monday, 2024-06-14 a Friday.
+    expected = {"is_date_after": 0.4, "is_date_between": 0.4}.get(name, 0.6)
+    assert rate == pytest.approx(expected)
+
+
+# value -> does the row pass the ISO format? One row per run: a mix of values
+# could hide two opposite mistakes behind the same pass rate.
+ISO_FORMAT_VALUES = {
+    "2024-01-01": True,
+    "2024-1-1": False,  # single-digit month and day
+    "2026/01/15": False,  # slashes
+    "2024-01-01T25:00:00": True,  # time parts are not checked
+    "2024-01-01 23:59:60": True,  # time parts are not checked
+    "2024-02-30": False,  # impossible date
+    "2023-02-29": False,  # not a leap year
+    "2024-02-29T10:00:00Z": True,  # time and offset after the date
+    "  2024-03-04  ": True,  # surrounding blanks are trimmed
+    "12/17/1980": False,
+    "0000-02-29": False,  # year 0000 does not exist
+}
+
+
+@pytest.mark.parametrize("value", ["%Y-%m-%d", None])
+@pytest.mark.parametrize("text", list(ISO_FORMAT_VALUES))
+@pytest.mark.parametrize("engine", ["pandas", "dask", "polars", "duckdb", "pyspark"])
+def test_validate_date_format_iso_is_the_same_on_every_engine(
+    engine, text, value, spark
+):
+    rule = RuleDefinition(
+        id="v", field="d", check_type="validate_date_format", value=value, threshold=1.0
+    )
+    rate = _text_pass_rate(engine, [text, None], rule, spark)
+    assert rate == (1.0 if ISO_FORMAT_VALUES[text] else 0.5)
