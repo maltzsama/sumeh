@@ -7,12 +7,16 @@ Covers:
 - validation() — definitions + results
 - test_definitions()
 - test_results()
-- _test_name()
-- _entity_link()
-- _map_test_definition()
+- naming, entity links, mapping, unsupported checks and strict mode
 """
 
+import json
+import re
+from pathlib import Path
+
 import pytest
+
+from sumeh.core.rules.rule_definition import RuleDefinition
 
 from sumeh.core.models.validation import (
     ValidationResult,
@@ -34,8 +38,10 @@ def make_result(
     pass_rate=1.0,
     level=ValidationLevel.ROW,
     message=None,
+    rule_id="",
 ) -> ValidationResult:
     return ValidationResult(
+        rule_id=rule_id,
         check_type=check_type,
         field=field,
         status=status,
@@ -321,76 +327,312 @@ class TestOpenMetadataTestResults:
         assert isinstance(results[0]["payload"]["timestamp"], int)
 
 
-# _test_name()
+# Naming, links and mapping
+
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+MANIFEST = (
+    Path(__file__).resolve().parents[2] / "sumeh" / "core" / "rules" / "manifest.json"
+)
 
 
-class TestTestName:
-    def test_row_level_includes_field(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result(check_type="is_complete", field="email")
-        name = exporter._test_name(result)
-        assert "is_complete" in name
-        assert "email" in name
-
-    def test_table_level_uses_table(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result(check_type="has_mean", field=None)
-        result.field = None
-        name = exporter._test_name(result)
-        assert "has_mean" in name
-
-    def test_name_starts_with_sumeh(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result()
-        name = exporter._test_name(result)
-        assert name.startswith("sumeh_")
+def rule_and_result(check_type, field="age", value=None, status=None, **kw):
+    """A RuleDefinition and the ValidationResult the engines report for it."""
+    rule = RuleDefinition(field=field, check_type=check_type, value=value, **kw)
+    result = make_result(
+        check_type=check_type,
+        field=field,
+        status=status or ValidationStatus.PASS,
+        rule_id=rule.id,
+    )
+    return rule, result
 
 
-# _entity_link()
+def export(pairs, **kw):
+    rules = [p[0] for p in pairs]
+    report = make_report([p[1] for p in pairs])
+    return OpenMetadataExport(TABLE_FQN).validation(report, rules=rules, **kw)
 
 
-class TestEntityLink:
-    def test_row_level_includes_column(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result(field="email", level=ValidationLevel.ROW)
-        link = exporter._entity_link(result)
-        assert "email" in link
-        assert TABLE_FQN in link
-
-    def test_table_level_no_column(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result(level=ValidationLevel.TABLE)
-        link = exporter._entity_link(result)
-        assert TABLE_FQN in link
-        assert "columns" not in link
-
-    def test_link_format_row(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        result = make_result(field="email", level=ValidationLevel.ROW)
-        link = exporter._entity_link(result)
-        assert link.startswith("<#E::table::")
-        assert link.endswith(">")
+def params(definition):
+    return {p["name"]: p["value"] for p in definition.get("parameterValues", [])}
 
 
-# _map_test_definition()
-
-
-class TestMapTestDefinition:
-    def test_known_mapping_is_complete(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        assert exporter._map_test_definition("is_complete") == "columnValuesToBeNotNull"
-
-    def test_known_mapping_is_positive(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        assert exporter._map_test_definition("is_positive") == "columnValuesToBeAtLeast"
-
-    def test_known_mapping_is_contained_in(self):
-        exporter = OpenMetadataExport(TABLE_FQN)
-        assert (
-            exporter._map_test_definition("is_contained_in") == "columnValuesToBeInSet"
+class TestNaming:
+    def test_rules_differing_only_in_value_get_unique_names(self):
+        payload = export(
+            [
+                rule_and_result("is_between", value=[0, 10]),
+                rule_and_result("is_between", value=[0, 100]),
+            ]
         )
+        names = [d["name"] for d in payload["definitions"]]
+        assert len(names) == 2 and len(set(names)) == 2
 
-    def test_unknown_check_type_returns_default(self):
+    def test_name_is_sanitised_rule_id_with_prefix(self):
+        rule, result = rule_and_result("is_between", value=[0, 10])
+        name = OpenMetadataExport(TABLE_FQN)._test_name(result)
+        assert name == "sumeh_" + rule.id.replace(":", "_")
+        assert NAME_RE.match(name)
+
+    def test_rule_id_with_odd_characters_gives_valid_name(self):
+        res = make_result(rule_id="are_unique:a, b:[x]/1")
+        assert NAME_RE.match(OpenMetadataExport(TABLE_FQN)._test_name(res))
+
+    def test_missing_rule_id_falls_back_to_check_field_and_index(self):
+        res = make_result(check_type="is_complete", field="email")
+        name = OpenMetadataExport(TABLE_FQN)._test_name(res, 3)
+        assert name == "sumeh_is_complete_email_3"
+
+    def test_duplicate_rule_ids_stay_unique(self):
+        report = make_report([make_result(rule_id="r1"), make_result(rule_id="r1")])
+        defs = OpenMetadataExport(TABLE_FQN).test_definitions(report)
+        assert len({d["name"] for d in defs}) == 2
+
+    def test_results_match_definitions(self):
+        payload = export(
+            [
+                rule_and_result("is_between", value=[0, 10]),
+                rule_and_result("is_complete"),
+            ]
+        )
+        for d, r in zip(payload["definitions"], payload["results"], strict=True):
+            assert r["test_case_fqn"].endswith("." + d["name"])
+
+    def test_column_test_fqn_includes_the_column(self):
+        payload = export([rule_and_result("is_complete", field="email")])
+        fqn = payload["results"][0]["test_case_fqn"]
+        assert fqn.startswith(f"{TABLE_FQN}.email.sumeh_")
+
+    def test_column_with_dot_is_quoted_in_fqn(self):
+        payload = export([rule_and_result("is_complete", field="a.b")])
+        assert f'{TABLE_FQN}."a.b".sumeh_' in payload["results"][0]["test_case_fqn"]
+
+
+class TestEntityLinks:
+    def test_single_column_link(self):
+        link = OpenMetadataExport(TABLE_FQN)._entity_link("email")
+        assert link == f"<#E::table::{TABLE_FQN}::columns::email>"
+
+    def test_multi_column_link_is_table_level(self):
+        link = OpenMetadataExport(TABLE_FQN)._entity_link(["a", "b"])
+        assert link == f"<#E::table::{TABLE_FQN}>"
+
+    def test_multi_column_name_is_valid(self):
+        rule = RuleDefinition(field=["a", "b"], check_type="are_unique")
+        res = make_result("are_unique", ["a", "b"], rule_id=rule.id)
+        name = OpenMetadataExport(TABLE_FQN)._test_name(res)
+        assert NAME_RE.match(name)
+        assert "[" not in name and "'" not in name
+
+    def test_multi_column_rule_is_not_exported_with_a_list_repr(self):
+        rule, res = rule_and_result("is_complete", field=["a", "b"])
+        payload = export([(rule, res)])
+        assert payload["definitions"] == [] and payload["results"] == []
+        assert payload["unsupported"][0]["field"] == ["a", "b"]
+
+
+MAPPED = [
+    # check_type, value, rule kwargs, definition, expected parameterValues
+    ("is_complete", None, {}, "columnValuesToBeNotNull", {}),
+    ("is_unique", None, {}, "columnValuesToBeUnique", {}),
+    (
+        "is_between",
+        [1, 9],
+        {},
+        "columnValuesToBeBetween",
+        {"minValue": "1", "maxValue": "9"},
+    ),
+    (
+        "is_greater_or_equal_than",
+        5,
+        {},
+        "columnValuesToBeBetween",
+        {"minValue": "5"},
+    ),
+    ("is_less_or_equal_than", 5, {}, "columnValuesToBeBetween", {"maxValue": "5"}),
+    (
+        "is_equal",
+        3,
+        {},
+        "columnValuesToBeBetween",
+        {"minValue": "3", "maxValue": "3"},
+    ),
+    ("is_in_millions", None, {}, "columnValuesToBeBetween", {"minValue": "1000000"}),
+    (
+        "is_in_billions",
+        None,
+        {},
+        "columnValuesToBeBetween",
+        {"minValue": "1000000000"},
+    ),
+    (
+        "is_contained_in",
+        ["a", "b"],
+        {},
+        "columnValuesToBeInSet",
+        {"allowedValues": '["a", "b"]', "matchEnum": "true"},
+    ),
+    (
+        "is_in",
+        [1, 2],
+        {},
+        "columnValuesToBeInSet",
+        {"allowedValues": "[1, 2]", "matchEnum": "true"},
+    ),
+    (
+        "not_contained_in",
+        ["x"],
+        {},
+        "columnValuesToBeNotInSet",
+        {"forbiddenValues": '["x"]'},
+    ),
+    (
+        "not_in",
+        ["x"],
+        {},
+        "columnValuesToBeNotInSet",
+        {"forbiddenValues": '["x"]'},
+    ),
+    (
+        "has_min",
+        10,
+        {},
+        "columnValueMinToBeBetween",
+        {"minValueForMinInCol": "10", "maxValueForMinInCol": "10"},
+    ),
+    (
+        "has_max",
+        10,
+        {"tolerance": 0.5},
+        "columnValueMaxToBeBetween",
+        {"minValueForMaxInCol": "5.0", "maxValueForMaxInCol": "15.0"},
+    ),
+    (
+        "has_mean",
+        2,
+        {"tolerance": 0.1},
+        "columnValueMeanToBeBetween",
+        {"minValueForMeanInCol": "1.8", "maxValueForMeanInCol": "2.2"},
+    ),
+    (
+        "has_std",
+        0,
+        {"tolerance": 0.25},
+        "columnValueStdDevToBeBetween",
+        {"minValueForStdDevInCol": "-0.25", "maxValueForStdDevInCol": "0.25"},
+    ),
+    (
+        "has_sum",
+        100,
+        {},
+        "columnValuesSumToBeBetween",
+        {"minValueForColSum": "100", "maxValueForColSum": "100"},
+    ),
+]
+
+
+class TestMapping:
+    @pytest.mark.parametrize("check_type,value,kw,definition,expected", MAPPED)
+    def test_definition_and_parameter_values(
+        self, check_type, value, kw, definition, expected
+    ):
+        payload = export([rule_and_result(check_type, value=value, **kw)])
+        assert payload["unsupported"] == []
+        (d,) = payload["definitions"]
+        assert d["testDefinition"] == definition
+        assert params(d) == expected
+        assert d["entityLink"] == f"<#E::table::{TABLE_FQN}::columns::age>"
+
+    def test_parameter_values_are_string_name_value_pairs(self):
+        (d,) = export([rule_and_result("is_between", value=[1, 9])])["definitions"]
+        assert d["parameterValues"] == [
+            {"name": "minValue", "value": "1"},
+            {"name": "maxValue", "value": "9"},
+        ]
+
+    def test_row_threshold_becomes_percentage_failure_tolerance(self):
+        (d,) = export([rule_and_result("is_between", value=[1, 9], threshold=0.9)])[
+            "definitions"
+        ]
+        assert params(d)["threshold"] == "10.0"
+        assert params(d)["thresholdUnit"] == "PERCENTAGE"
+
+    def test_full_threshold_adds_no_tolerance(self):
+        (d,) = export([rule_and_result("is_between", value=[1, 9])])["definitions"]
+        assert "threshold" not in params(d)
+
+    def test_parameterless_check_needs_no_rules(self):
+        report = make_report([make_result("is_complete", "email", rule_id="x")])
+        payload = OpenMetadataExport(TABLE_FQN).validation(report)
+        assert payload["definitions"][0]["testDefinition"] == "columnValuesToBeNotNull"
+        assert "parameterValues" not in payload["definitions"][0]
+        assert payload["unsupported"] == []
+
+    def test_rules_argument_is_optional_on_every_method(self):
+        report = make_report([make_result()])
         exporter = OpenMetadataExport(TABLE_FQN)
-        result = exporter._map_test_definition("some_unknown_check")
-        assert result == "columnValuesToBeNotNull"
+        assert len(exporter.test_definitions(report)) == 1
+        assert len(exporter.test_results(report)) == 1
+        assert len(exporter.validation(report)["definitions"]) == 1
+
+    def test_methods_accept_rules(self):
+        rule, res = rule_and_result("is_between", value=[1, 9])
+        report = make_report([res])
+        exporter = OpenMetadataExport(TABLE_FQN)
+        assert len(exporter.test_definitions(report, rules=[rule])) == 1
+        assert len(exporter.test_results(report, rules=[rule])) == 1
+
+
+class TestUnsupported:
+    def test_unmapped_check_is_listed_and_skipped(self):
+        rule, res = rule_and_result("is_greater_than", value=1)
+        payload = export([(rule, res), rule_and_result("is_complete")])
+        assert [d["testDefinition"] for d in payload["definitions"]] == [
+            "columnValuesToBeNotNull"
+        ]
+        assert len(payload["results"]) == 1
+        (u,) = payload["unsupported"]
+        assert u["rule_id"] == rule.id
+        assert u["check_type"] == "is_greater_than"
+        assert u["field"] == "age"
+        assert u["reason"]
+
+    def test_nothing_falls_back_to_not_null(self):
+        pairs = [
+            rule_and_result("is_greater_than", value=1),
+            rule_and_result("has_pattern", value="x"),
+            rule_and_result("is_past_date"),
+            rule_and_result("satisfies", value="age > 1"),
+        ]
+        payload = export(pairs)
+        assert payload["definitions"] == []
+        assert payload["results"] == []
+        assert len(payload["unsupported"]) == 4
+
+    def test_parametrised_check_without_rules_is_unsupported(self):
+        _, res = rule_and_result("is_between", value=[1, 9])
+        payload = OpenMetadataExport(TABLE_FQN).validation(make_report([res]))
+        assert payload["definitions"] == [] and payload["results"] == []
+        assert "rules=" in payload["unsupported"][0]["reason"]
+
+    def test_non_numeric_bounds_are_unsupported(self):
+        payload = export([rule_and_result("is_between", value=["a", "z"])])
+        assert payload["definitions"] == []
+        assert len(payload["unsupported"]) == 1
+
+    def test_strict_raises_listing_the_rules(self):
+        rule, res = rule_and_result("is_greater_than", value=1)
+        with pytest.raises(ValueError, match=re.escape(rule.id)):
+            export([(rule, res)], strict=True)
+
+    def test_strict_passes_when_everything_is_mapped(self):
+        payload = export([rule_and_result("is_complete")], strict=True)
+        assert payload["unsupported"] == []
+
+    def test_every_manifest_check_type_is_mapped_or_explicitly_unsupported(self):
+        from sumeh.exporters.openmetadata import _MAPPINGS, UNSUPPORTED_REASONS
+
+        types = {r["check_type"] for r in json.loads(MANIFEST.read_text())["rules"]}
+        assert not types - set(_MAPPINGS) - set(UNSUPPORTED_REASONS)
+        assert not set(_MAPPINGS) & set(UNSUPPORTED_REASONS)
+        assert not (set(_MAPPINGS) | set(UNSUPPORTED_REASONS)) - types
