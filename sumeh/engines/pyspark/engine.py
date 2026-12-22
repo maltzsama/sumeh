@@ -40,7 +40,8 @@ def validate(
     Validate PySpark DataFrame using Bifurcation Pattern.
 
     Every rule metric that is an aggregate over the input, plus the total row
-    count, is computed in ONE ``df.agg(...)`` job. Uniqueness rules need a
+    count, is computed in ONE ``df.agg(...)`` job. The distinct counts of
+    ``has_cardinality`` rules share one extra job, and uniqueness rules need a
     ``groupBy`` and run one extra job per distinct key set. See
     :func:`_evaluate`.
 
@@ -62,7 +63,7 @@ def validate(
     row_rules, table_rules, order = partition_by_level(runnable)
 
     # Metrics never depend on ``_dq_errors``, so they are all computed on the
-    # input DataFrame in a single pass.
+    # input DataFrame.
     row_results, table_results, total_rows = _evaluate(df, row_rules, table_rules)
 
     results = [*row_results, *table_results]
@@ -168,6 +169,40 @@ def _aggregate_row(df: DataFrame, entries: List[_Entry]):
     return df.agg(*columns).collect()[0]
 
 
+def _run_batch(df: DataFrame, entries: List[_Entry]) -> Optional[int]:
+    """
+    Evaluate ``entries`` in one aggregation; returns the total row count.
+
+    If it fails when it runs, each rule is evaluated on its own to find the
+    culprit; only that rule becomes an ERROR. None if every rule failed.
+    """
+    total: Optional[int] = None
+    try:
+        row = _aggregate_row(df, entries)
+        total = row["__sumeh_total"]
+        for i, entry in enumerate(entries):
+            values = {n: row[f"__sumeh_{i}_{n}"] for n in entry.exprs}
+            _finish(
+                entry,
+                lambda e=entry, v=values: e.analyzer.metric_from(e.rule, v, total),
+            )
+    except Exception:
+        # Isolate the failing rule(s): one job per rule, same expressions.
+        for entry in entries:
+            try:
+                row = _aggregate_row(df, [entry])
+            except Exception as e:
+                entry.result = _error_result(entry.rule, entry.level, e)
+                continue
+            total = row["__sumeh_total"]
+            values = {n: row[f"__sumeh_0_{n}"] for n in entry.exprs}
+            _finish(
+                entry,
+                lambda e=entry, v=values, t=total: e.analyzer.metric_from(e.rule, v, t),
+            )
+    return total
+
+
 def _evaluate(
     df: DataFrame,
     row_rules: List[RuleDefinition],
@@ -179,14 +214,16 @@ def _evaluate(
     * One job: ``df.agg(...)`` with the total row count and the aggregate
       expression of every rule whose metric is an aggregate over the input
       (completeness, value predicates through ``fail_condition``, pattern, date,
-      membership, comparison, min/max/sum/mean/std and cardinality).
+      membership, comparison and min/max/sum/mean/std).
+    * One extra job with the distinct counts of all ``has_cardinality`` rules:
+      in the combined aggregation they would slow down every other rule.
     * One extra job per distinct key set for uniqueness rules
       (``is_unique``, ``are_unique``, ``is_primary_key``, ``is_composite_key``):
       they need a ``groupBy``, which cannot be part of the combined aggregation.
       Rules on the same key set share the job.
 
-    If the combined aggregation fails when it runs, each rule is evaluated on
-    its own to find the culprit; only that rule becomes an ERROR.
+    A rule that fails when it runs becomes an ERROR without affecting the
+    others (see :func:`_run_batch`).
 
     Returns ``(row_results, table_results, total_rows)``, results in rule order.
     """
@@ -195,32 +232,14 @@ def _evaluate(
     ]
     agg_entries = [e for e in entries if e.result is None and e.key is None]
 
+    shared = [e for e in agg_entries if not getattr(e.analyzer, "is_distinct", False)]
+    distinct = [e for e in agg_entries if getattr(e.analyzer, "is_distinct", False)]
+
     total: Optional[int] = None
-    try:
-        row = _aggregate_row(df, agg_entries)
-        total = row["__sumeh_total"]
-        for i, entry in enumerate(agg_entries):
-            values = {n: row[f"__sumeh_{i}_{n}"] for n in entry.exprs}
-            _finish(
-                entry,
-                lambda e=entry, v=values: e.analyzer.metric_from(e.rule, v, total),
-            )
-    except Exception:
-        # Isolate the failing rule(s): one job per rule, same expressions.
-        for entry in agg_entries:
-            try:
-                row = _aggregate_row(df, [entry])
-            except Exception as e:
-                entry.result = _error_result(entry.rule, entry.level, e)
-                continue
-            total = row["__sumeh_total"]
-            values = {n: row[f"__sumeh_0_{n}"] for n in entry.exprs}
-            _finish(
-                entry,
-                lambda e=entry, v=values, t=total: e.analyzer.metric_from(
-                    e.rule, v, t
-                ),
-            )
+    for batch in (shared, distinct):
+        if batch:
+            batch_total = _run_batch(df, batch)
+            total = batch_total if total is None else total
 
     if total is None:
         total = df.count()

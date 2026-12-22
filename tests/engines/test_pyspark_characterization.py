@@ -214,10 +214,48 @@ def test_job_count_with_aggregations_and_completeness_is_constant(spark):
     rules = [
         R(field="age", check_type="has_max", value=50, level="TABLE"),
         R(field="age", check_type="has_mean", value=32, tolerance=0.2, level="TABLE"),
-        R(field="tag", check_type="has_cardinality", value=4, level="TABLE"),
         *_value_rules(10),
     ]
     assert _count_jobs(spark, lambda: validate(df, rules)) <= 2
+
+
+def test_distinct_counts_stay_out_of_the_combined_aggregation(spark, monkeypatch):
+    from sumeh.engines.pyspark import engine
+
+    batches = []
+    real = engine._aggregate_row
+
+    def recording(df, entries):
+        batches.append([e.rule.check_type for e in entries])
+        return real(df, entries)
+
+    monkeypatch.setattr(engine, "_aggregate_row", recording)
+    R = RuleDefinition
+    report = validate(
+        make_df(spark),
+        [
+            R(field="tag", check_type="has_cardinality", value=4, level="TABLE"),
+            R(field="id", check_type="is_complete"),
+            R(field="age", check_type="has_max", value=50, level="TABLE"),
+            R(field="grp", check_type="has_cardinality", value=3, level="TABLE"),
+        ],
+    )
+    assert batches == [["is_complete", "has_max"], ["has_cardinality"] * 2]
+    assert [r.actual_value for r in report.results] == [4.0, 1.0, 50.0, 3.0]
+    assert report.total_rows == 7
+
+
+def test_only_cardinality_rules_still_report_total_rows(spark):
+    rule = RuleDefinition(
+        field="tag", check_type="has_cardinality", value=4, level="TABLE"
+    )
+    df = make_df(spark)
+    report = validate(df, [rule])
+    assert report.total_rows == 7
+    assert str(report.results[0].status) == "ValidationStatus.PASS"
+    assert _count_jobs(spark, lambda: validate(df, [rule])) == _count_jobs(
+        spark, lambda: validate(df, [rule, rule])
+    )
 
 
 def test_uniqueness_rules_share_one_job_per_key_set(spark):

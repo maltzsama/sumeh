@@ -25,6 +25,7 @@ from sumeh.engines.pyspark.analyzers import (
     DateBetweenAnalyzer,
     DateComparisonAnalyzer,
     AggregationAnalyzer,
+    CardinalityAnalyzer,
     ValidateDateFormatAnalyzer,
     SatisfiesAnalyzer,
     EntropyAnalyzer,
@@ -89,7 +90,7 @@ VALIDATION_REGISTRY = {
     "has_sum": (AggregationAnalyzer, AggregationConstraint),
     "has_mean": (AggregationAnalyzer, AggregationConstraint),
     "has_std": (AggregationAnalyzer, AggregationConstraint),
-    "has_cardinality": (AggregationAnalyzer, AggregationConstraint),
+    "has_cardinality": (CardinalityAnalyzer, AggregationConstraint),
     "has_entropy": (EntropyAnalyzer, AggregationConstraint),
     # Table-level schema
     "validate_schema": (SchemaAnalyzer, SchemaConstraint),
