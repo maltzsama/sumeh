@@ -215,6 +215,11 @@ def _safe_date(node: exp.TryCast, dialect: str) -> exp.Expression:
     return node
 
 
+#: ``node.meta`` key set on nodes parsed from user-written SQL (``satisfies``).
+#: ``adapt_for_dialect`` leaves their semantics to the engine.
+USER_SQL_META = "sumeh_user_sql"
+
+
 def adapt_for_dialect(
     expression: exp.Expression, dialect: Optional[str]
 ) -> exp.Expression:
@@ -223,7 +228,8 @@ def adapt_for_dialect(
 
     * ``has_pattern`` means *search* (``re.search``). ``REGEXP_LIKE``/``RLIKE``
       are implicitly anchored on Snowflake, so there it becomes
-      ``REGEXP_INSTR(col, pattern) > 0``.
+      ``REGEXP_INSTR(col, pattern) > 0``. A regex written by the user inside
+      ``satisfies`` keeps the engine's native semantics.
     * ``TRY_CAST(x AS DATE)`` becomes the engine's non-raising date parse
       (BigQuery ``SAFE_CAST`` and DuckDB/Trino/Athena/Databricks ``TRY_CAST``
       render natively).
@@ -234,6 +240,8 @@ def adapt_for_dialect(
 
     def rewrite(node: exp.Expression) -> exp.Expression:
         if dialect == "snowflake" and isinstance(node, exp.RegexpLike):
+            if node.meta.get(USER_SQL_META):
+                return node
             instr = exp.RegexpInstr(
                 this=node.this.copy(), expression=node.expression.copy()
             )
