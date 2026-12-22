@@ -11,7 +11,12 @@ import dask
 import dask.dataframe as dd
 
 from sumeh.core.models.metrics import MetricResult
-from sumeh.core.engine_support import build_error_result, merge_results, split_skipped
+from sumeh.core.engine_support import (
+    build_error_result,
+    field_label,
+    merge_results,
+    split_skipped,
+)
 from sumeh.core.models.validation import ValidationReport, ValidationResult
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.dask.registry import get_analyzer, get_constraint
@@ -40,7 +45,7 @@ def _evaluate(rule: RuleDefinition, raw_val, total_rows: int) -> ValidationResul
 
     metric_obj = MetricResult(
         metric_type=rule.check_type,
-        field=str(rule.field),
+        field=field_label(rule.field),
         value=metric_value,
         total_rows=total_rows,
         affected_row_ids=[],

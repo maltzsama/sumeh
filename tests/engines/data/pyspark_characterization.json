@@ -151,7 +151,7 @@
    "actual": 1.0,
    "check_type": "are_unique",
    "expected": 1.0,
-   "field": "['key', 'grp']",
+   "field": "key,grp",
    "level": "ValidationLevel.ROW",
    "message": null,
    "metadata": {
@@ -170,7 +170,7 @@
    "actual": 0.5714285714285714,
    "check_type": "is_composite_key",
    "expected": 0.5,
-   "field": "['key', 'grp']",
+   "field": "key,grp",
    "level": "ValidationLevel.ROW",
    "message": null,
    "metadata": {

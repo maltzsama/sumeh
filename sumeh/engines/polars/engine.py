@@ -17,7 +17,12 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
-from sumeh.core.engine_support import merge_results, partition_by_level, split_skipped
+from sumeh.core.engine_support import (
+    field_label,
+    merge_results,
+    partition_by_level,
+    split_skipped,
+)
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.polars.dataframe import ValidatedPolarsDataFrame
 from sumeh.engines.polars.registry import get_analyzer, get_constraint
@@ -78,7 +83,7 @@ def validate(
                 {
                     "rule_id": str(result.rule_id),
                     "check_type": str(result.check_type),
-                    "field": str(result.field),
+                    "field": field_label(result.field),
                     "category": str(result.category),
                     "expected": str(result.expected_value),
                     "actual": str(result.actual_value),
@@ -156,7 +161,7 @@ def _validate_row_level(
                     rule_id=rule.id or "",
                     level=ValidationLevel.ROW,
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=str(e),
                 )
@@ -179,7 +184,7 @@ def _validate_table_level(
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Skipped: {skip_reason}",
                 )
@@ -202,7 +207,7 @@ def _validate_table_level(
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Not implemented: {str(e)}",
                 )
@@ -215,7 +220,7 @@ def _validate_table_level(
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Error: {str(e)}",
                 )

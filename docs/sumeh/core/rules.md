@@ -11,6 +11,10 @@ BigQuery, Snowflake, Redshift, Athena, Trino and Doris) implements the same
 semantics, so the same rules on the same data give the same pass rate. They are
 checked by a cross-engine conformance test.
 
+**Reported `field`.** For a multi-column rule (`field` is a list, e.g.
+`are_unique` on `["k", "s"]`) every engine reports the comma-joined column
+names, `"k,s"`, in both `ValidationResult.field` and `_dq_errors[].field`.
+
 **A. Missing values in value rules are ignored.** `NULL`, `None`, `NaN`,
 `pd.NA` and `NaT` make the row pass for: `is_equal`, `is_greater_than`,
 `is_less_than`, `is_greater_or_equal_than`, `is_less_or_equal_than`,

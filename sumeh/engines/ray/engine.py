@@ -15,7 +15,7 @@ from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationStatus,
 )
-from sumeh.core.engine_support import merge_results, split_skipped
+from sumeh.core.engine_support import merge_results, split_skipped, field_label
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 
@@ -68,7 +68,7 @@ def validate(
                     level=ValidationLevel.TABLE,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message="Table-level not supported in Ray Data",
                 )
@@ -84,7 +84,7 @@ def validate(
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Check type '{rule.check_type}' not implemented",
                 )
@@ -103,7 +103,7 @@ def validate(
                 )
                 metric_obj = MetricResult(
                     metric_type="completeness",
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     value=completeness_rate,
                     total_rows=total_rows,
                     affected_row_ids=[],
@@ -114,7 +114,7 @@ def validate(
                 metric_value = float(raw_val)
                 metric_obj = MetricResult(
                     metric_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     value=metric_value,
                     total_rows=total_rows,
                     affected_row_ids=[],
@@ -127,7 +127,7 @@ def validate(
                 )
                 metric_obj = MetricResult(
                     metric_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     value=pass_rate,
                     total_rows=total_rows,
                     affected_row_ids=[],
@@ -146,7 +146,7 @@ def validate(
                     level=ValidationLevel.ROW,
                     category=rule.category or "unknown",
                     check_type=rule.check_type,
-                    field=str(rule.field),
+                    field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
                     message=f"Error: {str(e)}",
                 )
