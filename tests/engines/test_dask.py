@@ -1,5 +1,7 @@
 """Tests for sumeh/engines/dask/"""
 
+from decimal import Decimal
+
 import pandas as pd
 import pytest
 
@@ -101,3 +103,102 @@ def test_total_rows_failure_is_crashed_run(monkeypatch):
     assert "cluster down" in report.error_message
     assert report.pass_rate == 0.0
     assert not report.ok
+
+
+# ---------------------------------------------------------------------------
+# Object columns turned into strings by dask (dataframe.convert-string)
+# ---------------------------------------------------------------------------
+
+
+def _converted(**cols):
+    """A frame built the default way: object columns become strings."""
+    return dd.from_pandas(pd.DataFrame(cols), npartitions=2)
+
+
+def _kept_object(**cols):
+    """A frame built with the documented option: object columns stay object."""
+    import dask
+
+    with dask.config.set({"dataframe.convert-string": False}):
+        return dd.from_pandas(pd.DataFrame(cols), npartitions=2)
+
+
+def _only(report):
+    assert len(report.results) == 1
+    return report.results[0]
+
+
+NUMERIC_RULES = [
+    ("is_equal", 1),
+    ("is_greater_than", 1),
+    ("is_less_than", 1),
+    ("is_greater_or_equal_than", 1),
+    ("is_less_or_equal_than", 1),
+    ("is_between", [0, 5]),
+    ("is_positive", None),
+    ("is_negative", None),
+    ("is_in_millions", None),
+    ("is_in_billions", None),
+    ("has_sum", 3),
+    ("has_mean", 1.5),
+    ("has_min", 1),
+    ("has_max", 2),
+    ("has_std", 1.0),
+]
+
+
+@pytest.mark.parametrize("check_type,value", NUMERIC_RULES)
+def test_numeric_rule_on_string_column_is_a_clear_error(check_type, value):
+    ddf = _converted(s=["1", "2", "3"])
+    res = _only(validate(ddf, [RuleDefinition("s", check_type, value)]))
+    assert res.status == ValidationStatus.ERROR
+    assert "string column" in res.message
+    assert "dataframe.convert-string" in res.message
+
+
+def test_is_equal_bool_on_converted_bool_column_is_an_error_not_a_wrong_rate():
+    ddf = _converted(b=[True, False, True, None])
+    res = _only(validate(ddf, [RuleDefinition("b", "is_equal", 1)]))
+    assert res.status == ValidationStatus.ERROR
+    assert "dataframe.convert-string" in res.message
+
+
+@pytest.mark.parametrize(
+    "check_type,value",
+    [
+        ("is_equal", "a"),
+        ("is_greater_than", "a"),
+        ("is_between", ["a", "c"]),
+        ("is_contained_in", ["a", "b"]),
+        ("has_pattern", "a"),
+    ],
+)
+def test_string_rules_on_string_column_still_run(check_type, value):
+    ddf = _converted(s=["a", "b", "c"])
+    res = _only(validate(ddf, [RuleDefinition("s", check_type, value)]))
+    assert res.status != ValidationStatus.ERROR
+
+
+def test_bool_value_is_numeric_only_for_is_equal():
+    ddf = _converted(s=["a", "b"])
+    res = _only(validate(ddf, [RuleDefinition("s", "is_greater_than", "a")]))
+    assert res.status != ValidationStatus.ERROR
+
+
+@pytest.mark.parametrize(
+    "data,check_type,value",
+    [
+        ([True, False, True, None], "is_equal", 1),
+        ([Decimal("1.1"), Decimal("2.5")], "has_sum", 3.6),
+        ([Decimal("1.1"), Decimal("2.5")], "has_max", 2.5),
+        ([Decimal("1.1"), Decimal("-2.5")], "is_positive", None),
+    ],
+)
+def test_frame_built_with_convert_string_off_matches_pandas(data, check_type, value):
+    from sumeh.engines import pandas as pandas_engine
+
+    rule = RuleDefinition("x", check_type, value)
+    expected = _only(pandas_engine.validate(pd.DataFrame({"x": data}), [rule]))
+    got = _only(validate(_kept_object(x=data), [rule]))
+    assert got.status == expected.status
+    assert got.pass_rate == expected.pass_rate
