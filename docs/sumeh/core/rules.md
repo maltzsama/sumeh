@@ -76,6 +76,9 @@ follows the same `NULL` rule.
   followed by an offset. `NULL`/`NaT` is ignored (the row passes), as for the
   other value rules. A non-null value that cannot be parsed as a date **fails**;
   it is never turned into `NULL` and passed.
+- *Range.* Every date from `0001-01-01` to `9999-12-31` is valid and is compared
+  by calendar date, in every engine; values outside the nanosecond range of
+  pandas (before 1677 or after 2262) are not errors.
 - *Calendar date.* Comparisons use the calendar date of the value. For tz-aware
   values this is the date in the value's own timezone (the wall-clock date),
   with no conversion to UTC or to local time: `2024-06-15 23:30:00+00:00` is
