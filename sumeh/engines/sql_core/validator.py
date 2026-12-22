@@ -21,7 +21,8 @@ def _resolve_value(
     raw_val: Any, is_row_level: bool, total_rows: int
 ) -> Optional[float]:
     """Convert a raw SQL value to float, applying NULL semantics."""
-    if raw_val is not None:
+    # NaN (e.g. DuckDB's AVG over zero rows through pandas) is a missing value
+    if raw_val is not None and raw_val == raw_val:
         return float(raw_val)
     if is_row_level:
         # NULL pass rate: an empty table passes (matches pandas)

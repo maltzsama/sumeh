@@ -122,23 +122,13 @@ def _count_all() -> exp.Expression:
 # ============================================================================
 
 
-class CompletenessAnalyzer:
+class CompletenessAnalyzer(RowAnalyzer):
     @staticmethod
     def row_condition(rule: RuleDefinition) -> exp.Expression:
         field = rule.field
         if isinstance(field, list):
             field = field[0]
         return exp.Not(this=exp.Is(this=_to_col(field), expression=exp.Null()))
-
-    @staticmethod
-    def analyze(rule: RuleDefinition) -> exp.Expression:
-        field = rule.field
-        if isinstance(field, list):
-            field = field[0]
-        col = _to_col(field)
-        count_val = exp.Count(this=col)
-        count_all = _count_all()
-        return exp.Cast(this=count_val, to=exp.DataType.build("double")) / count_all
 
 
 class MultiFieldCompletenessAnalyzer(RowAnalyzer):
@@ -574,7 +564,11 @@ class AggregationAnalyzer:
         elif check_type == "has_max":
             return exp.Max(this=col)
         elif check_type == "has_sum":
-            return exp.Sum(this=col)
+            # SUM of no rows (empty or all-NULL input) is NULL in SQL; the
+            # spec and the DataFrame engines give 0.
+            return exp.Coalesce(
+                this=exp.Sum(this=col), expressions=[exp.Literal.number(0)]
+            )
         elif check_type == "has_mean":
             return exp.Avg(this=col)
         elif check_type == "has_std":

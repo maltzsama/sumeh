@@ -347,3 +347,62 @@ def test_has_pattern_on_nullable_numeric_columns(series, pattern, expected):
     rule = RuleDefinition(field="n", check_type="has_pattern", value=pattern)
     rates = _pass_rate_all_engines(frame, rule)
     assert rates == {e: pytest.approx(expected) for e in rates}
+
+
+# --- empty and all-NULL input (spec F: an empty table passes) -----------------
+
+_EMPTY_FRAMES = {
+    "empty": {"x": []},
+    "all_null": {"x": [None, None]},
+}
+# (check_type, value) -> status on an empty frame / on an all-NULL frame
+_EMPTY_RULES = [
+    ("is_complete", None, ValidationStatus.PASS, ValidationStatus.FAIL),
+    ("are_complete", None, ValidationStatus.PASS, ValidationStatus.FAIL),
+    ("is_positive", None, ValidationStatus.PASS, ValidationStatus.PASS),
+    # SUM over no values is 0 on every engine, not NULL
+    ("has_sum", 0, ValidationStatus.PASS, ValidationStatus.PASS),
+]
+
+
+def _empty_rule(check_type, value):
+    return RuleDefinition(field="x", check_type=check_type, value=value)
+
+
+@pytest.mark.parametrize(
+    ("check_type", "value", "on_empty", "on_all_null"), _EMPTY_RULES
+)
+@pytest.mark.parametrize("engine", ["pandas", "polars", "dask", "duckdb"])
+def test_empty_and_all_null_input(engine, check_type, value, on_empty, on_all_null):
+    pl = pytest.importorskip("polars")
+    dd = pytest.importorskip("dask.dataframe")
+    pytest.importorskip("duckdb")
+    from sumeh.engines import dask as dask_engine
+    from sumeh.engines import duckdb, pandas, polars
+
+    for label, expected in (("empty", on_empty), ("all_null", on_all_null)):
+        frame = pd.DataFrame(_EMPTY_FRAMES[label]).astype({"x": "float64"})
+        rule = _empty_rule(check_type, value)
+        if engine == "pandas":
+            report = pandas.validate(frame, [rule])
+        elif engine == "polars":
+            report = polars.validate(pl.from_pandas(frame, nan_to_null=True), [rule])
+        elif engine == "dask":
+            report = dask_engine.validate(dd.from_pandas(frame, npartitions=1), [rule])
+        else:
+            report = duckdb.validate(frame, [rule])
+        assert report.results[0].status is expected, (label, report.results[0])
+
+
+@pytest.mark.parametrize(
+    ("check_type", "value", "on_empty", "on_all_null"), _EMPTY_RULES
+)
+def test_empty_and_all_null_input_pyspark(
+    spark, check_type, value, on_empty, on_all_null
+):
+    from sumeh.engines.pyspark import validate
+
+    for rows, expected in (([], on_empty), ([(None,), (None,)], on_all_null)):
+        sdf = spark.createDataFrame(rows, schema="x double")
+        report = validate(sdf, [_empty_rule(check_type, value)])
+        assert report.results[0].status is expected, report.results[0]

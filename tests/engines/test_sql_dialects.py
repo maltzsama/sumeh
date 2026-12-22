@@ -314,3 +314,45 @@ def test_custom_date_format_has_no_cast_outside_the_regex_guard(dialect):
 def test_unsupported_date_format_is_a_configuration_error():
     with pytest.raises(ValueError, match="Unsupported directive %b"):
         row_fail_condition(_rule("dt", "validate_date_format", "%d %b %Y"), "duckdb")
+
+
+@pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize("filter_", [None, "region = 'EU'"])
+@pytest.mark.parametrize(
+    ("check", "field"), [("is_complete", "id"), ("are_complete", ["id", "x"])]
+)
+def test_completeness_has_no_division(dialect, filter_, check, field):
+    # A bare COUNT(x) / COUNT(*) raises division by zero on warehouses when
+    # the table (or the filter) matches no rows.
+    sql = _sql(_rule(field, check, filter=filter_), dialect)
+    tree = sqlglot.parse_one(sql, read=dialect)
+    assert not list(tree.find_all(sqlglot.exp.Div))
+    assert list(tree.find_all(sqlglot.exp.Avg))
+
+
+@pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize("filter_", [None, "region = 'EU'"])
+def test_has_sum_is_coalesced_to_zero(dialect, filter_):
+    sql = _sql(_rule("x", "has_sum", 1, filter=filter_), dialect)
+    tree = sqlglot.parse_one(sql, read=dialect)
+    sums = list(tree.find_all(sqlglot.exp.Sum))
+    assert sums
+    assert all(s.find_ancestor(sqlglot.exp.Coalesce) is not None for s in sums), sql
+    # the other aggregates keep NULL for no values
+    assert not list(
+        sqlglot.parse_one(
+            _sql(_rule("x", "has_mean", 1), dialect), read=dialect
+        ).find_all(sqlglot.exp.Coalesce)
+    )
+
+
+def test_completeness_and_sum_on_no_matching_rows_in_duckdb():
+    rules = [
+        _rule("id", "is_complete", filter="region = 'NOWHERE'"),
+        _rule("id", "are_complete", filter="region = 'NOWHERE'"),
+        _rule("x", "has_sum", 0, filter="region = 'NOWHERE'"),
+    ]
+    sql, _ = compile_rules_to_sql(rules, "orders", "duckdb")
+    row = _run(sql, "duckdb")[0]
+    assert row[0] is None and row[1] is None  # no rows: resolved as "empty passes"
+    assert row[2] == 0
