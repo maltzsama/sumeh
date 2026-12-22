@@ -7,6 +7,7 @@ All row-level + table-level analyzers for Polars engine.
 from datetime import timedelta
 
 import polars as pl
+import polars.selectors as cs
 
 from sumeh.core import clock
 from sumeh.core.logic import satisfies as satisfies_logic
@@ -370,10 +371,21 @@ class MembershipAnalyzer:
 
         total = len(df)
 
-        if check_type in ["is_contained_in", "is_in"]:
-            fail_condition = ~pl.col(field).is_in(allowed_values)
-        else:  # not_contained_in, not_in
-            fail_condition = pl.col(field).is_in(allowed_values)
+        dtype = df.schema[field]
+        if dtype.is_float():
+            allowed_values = [
+                float(value)
+                for value in allowed_values
+                if isinstance(value, (int, float))
+            ]
+        elif dtype == pl.Boolean:
+            allowed_values = [
+                value for value in (False, True) if value in allowed_values
+            ]
+        member = pl.col(field).is_in(allowed_values)
+        fail_condition = (
+            ~member if check_type in {"is_contained_in", "is_in"} else member
+        )
         fail_condition = _fail_where_present(df, fail_condition, field)
 
         fail_count = df.select(fail_condition.sum()).item()
@@ -395,7 +407,7 @@ class MembershipAnalyzer:
             metadata={
                 "fail_count": fail_count,
                 "total_count": total,
-                "allowed_values": allowed_values,
+                "allowed_values": rule.value,
             },
         )
 
@@ -605,11 +617,16 @@ class ValidateDateFormatAnalyzer:
         if field not in df.columns:
             raise KeyError(f"Field '{field}' not found")
         if is_iso_format(rule.value):
-            day, invalid = _calendar_day(df, field)
+            _, invalid = _calendar_day(df, field)
             fail_condition = invalid  # missing values pass
         else:
             parsed = parse_format(rule.value)  # ValueError on an unsupported pattern
-            text = pl.col(field).cast(pl.Utf8)
+            col = pl.col(field)
+            text = (
+                col.dt.strftime("%Y-%m-%d %H:%M:%S")
+                if df.schema[field].base_type() == pl.Datetime
+                else col.cast(pl.Utf8)
+            )
             ok = text.map_elements(parsed.is_valid, return_dtype=pl.Boolean)
             fail_condition = ~ok.fill_null(True)  # missing values pass
         return _condition_metric(
@@ -629,7 +646,11 @@ class SatisfiesAnalyzer:
     def analyze(df: pl.DataFrame, rule: RuleDefinition) -> MetricResult:
         condition = satisfies_logic.parse_condition(rule)
         passing = pl.sql_expr(condition.sql(dialect="postgres"))
-        fail_condition = ~passing.fill_null(False)
+        df = df.with_columns(cs.float().fill_nan(None))
+        # A literal SQL predicate must also produce one result per input row.
+        fail_condition = pl.int_range(pl.len()).is_not_null() & ~passing.fill_null(
+            False
+        )
         return _condition_metric(
             df, rule, fail_condition, "satisfies", {"condition": rule.value}
         )
@@ -685,7 +706,8 @@ class AggregationAnalyzer:
         elif check_type == "has_std":
             actual = df.select(pl.col(field).std()).item()
         elif check_type == "has_cardinality":
-            actual = df.select(pl.col(field).n_unique()).item()
+            present = df.filter(~_missing(df, field))
+            actual = present.select(pl.col(field).n_unique()).item()
         else:
             raise ValueError(f"Unknown aggregation: {check_type}")
 

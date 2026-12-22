@@ -192,3 +192,54 @@ def test_conformance_ray(name):
 
     report = validate(_MockDataset(_pandas_frame()), [_rule(name)])
     _check(report, None, name)
+
+
+@pytest.mark.parametrize(
+    ("series", "check_type", "value", "expected"),
+    [
+        (pd.Series([1.0, 2.5, None]), "is_in", [1, 2], 2 / 3),
+        (pd.Series([1.0, 2.5, None]), "not_in", [1, 2], 2 / 3),
+        (
+            pd.Series([True, False, None], dtype="boolean"),
+            "is_contained_in",
+            [1, 2],
+            2 / 3,
+        ),
+        (
+            pd.Series([True, False, None], dtype="boolean"),
+            "not_contained_in",
+            [1, 2],
+            2 / 3,
+        ),
+        (pd.Series([], dtype="float64"), "is_in", [1, 2], 1.0),
+        (pd.Series(["a", "b", None, "a"]), "has_cardinality", 2, 1.0),
+        (pd.Series([None, None], dtype="Float64"), "has_cardinality", 0, 1.0),
+        (pd.Series([1.0, float("nan"), 1.0]), "has_cardinality", 1, 1.0),
+        (
+            pd.Series(pd.to_datetime(["2026-01-15 10:20:30", "2024-02-01 00:00:00"])),
+            "validate_date_format",
+            "%Y-%m-%d %H:%M:%S",
+            1.0,
+        ),
+        (pd.Series([1, 2, 3, 4, 5]), "satisfies", "1 = 0", 0.0),
+        (pd.Series([1.0, float("nan"), 2.0]), "satisfies", '"x" > 0', 2 / 3),
+    ],
+)
+def test_polars_matches_pandas_and_duckdb_for_edge_values(
+    series, check_type, value, expected
+):
+    pl = pytest.importorskip("polars")
+    pytest.importorskip("duckdb")
+    from sumeh.engines import duckdb, pandas, polars
+
+    frame = pd.DataFrame({"x": series})
+    rule = RuleDefinition(field="x", check_type=check_type, value=value)
+    reports = (
+        pandas.validate(frame, [rule]),
+        duckdb.validate(frame, [rule]),
+        polars.validate(pl.from_pandas(frame, nan_to_null=False), [rule]),
+    )
+    for report in reports:
+        result = report.results[0]
+        assert result.status is not ValidationStatus.ERROR, result.message
+        assert result.pass_rate == pytest.approx(expected)
