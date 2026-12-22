@@ -7,6 +7,8 @@ Strategy:
     Actual execution happens in the Engine via dask.compute().
 """
 
+from decimal import Decimal
+
 import dask.dataframe as dd
 import numpy as np
 import pandas as pd
@@ -25,6 +27,44 @@ def _plain(col):
     if isinstance(col.dtype, pd.CategoricalDtype):
         return col.astype(object)
     return col
+
+
+def _is_string_dtype(dtype) -> bool:
+    if isinstance(dtype, pd.StringDtype):
+        return True
+    arrow_type = getattr(dtype, "pyarrow_dtype", None)
+    if arrow_type is None:
+        return False
+    import pyarrow as pa
+
+    return bool(pa.types.is_string(arrow_type) or pa.types.is_large_string(arrow_type))
+
+
+def _is_number(value, allow_bool: bool = False) -> bool:
+    if isinstance(value, bool):
+        return allow_bool
+    return isinstance(value, (int, float, np.number, Decimal))
+
+
+def _reject_string_column(col, *values, allow_bool: bool = False) -> None:
+    """
+    Fail loudly when a numeric rule meets a string-typed column.
+
+    dask turns object columns holding bool or Decimal values into strings in
+    ``dd.from_pandas`` (``dataframe.convert-string``), before sumeh sees the
+    frame. Comparing those strings with a number would be silently wrong
+    (``"True" != 1``) or fail with an unrelated message.
+    """
+    if not _is_string_dtype(col.dtype):
+        return
+    if values and not any(_is_number(v, allow_bool) for v in values):
+        return
+    raise ValueError(
+        f"column '{col.name}' is a string column, but the rule needs numbers. "
+        "If it holds bool, Decimal or mixed values, dask converted it to "
+        "strings when the frame was built; create the frame inside "
+        "`dask.config.set({'dataframe.convert-string': False})`."
+    )
 
 
 def _fail_count(fail_mask, *columns):
@@ -98,12 +138,26 @@ class MultiFieldUniquenessAnalyzer:
 # ============================================================================
 
 
+_VALUE_COMPARISONS = {
+    "is_greater_than",
+    "is_less_than",
+    "is_greater_or_equal_than",
+    "is_less_or_equal_than",
+}
+
+
 class ComparisonAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
         col = _plain(df[rule.field])
         val = rule.value
         check = rule.check_type
+        if check == "is_equal":
+            _reject_string_column(col, val, allow_bool=True)
+        elif check in _VALUE_COMPARISONS:
+            _reject_string_column(col, val)
+        else:
+            _reject_string_column(col)
 
         # Dispatch table for Dask Series operations
         if check == "is_equal":
@@ -136,6 +190,7 @@ class BetweenAnalyzer:
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
         col = _plain(df[rule.field])
         min_val, max_val = rule.value[0], rule.value[1]
+        _reject_string_column(col, min_val, max_val)
 
         # Logic: Fail if (Value < Min) OR (Value > Max)
         fail_mask = (col < min_val) | (col > max_val)
@@ -252,6 +307,13 @@ class AggregationAnalyzer:
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
         col = df[rule.field]
         check = rule.check_type
+        if check in ("has_min", "has_max"):
+            _reject_string_column(col, rule.value)
+        elif check != "has_cardinality":
+            _reject_string_column(col)
+        if check != "has_cardinality" and col.dtype == object:
+            # dask cannot reduce object columns (bool, Decimal): use floats
+            col = col.astype("float64")
 
         if check == "has_mean":
             return col.mean()
