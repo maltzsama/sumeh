@@ -70,7 +70,17 @@ class RuleDefinition:
         if self.metadata is None:
             self.metadata = {}
 
-        self.field = self._parse_field(self.field)
+        if isinstance(self.field, str):
+            # Actual column names may contain commas, brackets, quotes or spaces.
+            # Keep the documented bracketed list syntax for multi-column rules.
+            if (
+                self.field.startswith("[")
+                and self.field.endswith("]")
+                and "," in self.field
+            ):
+                self.field = self._parse_field(self.field)
+        else:
+            self.field = self._parse_field(self.field)
 
         # NaN (e.g. an empty column read through pandas) means "not set"
         if isinstance(self.tolerance, float) and math.isnan(self.tolerance):
@@ -256,6 +266,8 @@ class RuleDefinition:
     def _parse_field(field_input: Any) -> Union[str, List[str]]:
         """Parse field input into string or list of strings."""
         if isinstance(field_input, list):
+            if not field_input:
+                raise ValueError("field list must contain at least one column")
             return field_input if len(field_input) > 1 else field_input[0]
 
         if not isinstance(field_input, str):
@@ -281,7 +293,7 @@ class RuleDefinition:
             try:
                 result = ast.literal_eval(field_str)
                 if isinstance(result, list):
-                    return result if len(result) > 1 else result[0]
+                    return RuleDefinition._parse_field(result)
             except (ValueError, SyntaxError):
                 pass
 
@@ -340,39 +352,30 @@ class RuleDefinition:
             except ValueError:
                 pass
 
-            # Try numeric parsing
-            try:
-                if "." in value_str:
-                    return float(value_str)
-                return int(value_str)
-            except ValueError:
-                pass
-
-            return value_str
+            return RuleDefinition._parse_number(value_str)
 
         return value_input
 
     @staticmethod
+    def _parse_number(value_str: str) -> Union[int, float, str]:
+        """Coerce numeric strings without losing leading zeros on identifiers."""
+        if re.fullmatch(r"-?(0|[1-9][0-9]*)", value_str):
+            return int(value_str)
+        if "." in value_str:
+            try:
+                return float(value_str)
+            except ValueError:
+                pass
+
+        return value_str
+
+    @staticmethod
     def _parse_value_list(items: List[Any]) -> List[Union[int, float, str]]:
-        """Parse list items into appropriate types."""
-        if not items:
-            return []
-
-        parsed: List[Union[int, float, str]] = []
-        for item in items:
-            if isinstance(item, str):
-                item = item.strip(" \"'")
-                try:
-                    if "." in item:
-                        parsed.append(float(item))
-                    else:
-                        parsed.append(int(item))
-                except ValueError:
-                    parsed.append(item)
-            else:
-                parsed.append(item)
-
-        return parsed
+        """Only coerce numbers in lists, leaving date-like labels as text."""
+        return [
+            RuleDefinition._parse_number(item) if isinstance(item, str) else item
+            for item in items
+        ]
 
     @staticmethod
     def _parse_timestamp(

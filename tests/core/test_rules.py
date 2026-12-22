@@ -17,7 +17,6 @@ from sumeh.core.rules.rule_definition import RuleDefinition
 
 
 class TestRuleRegistry:
-
     def test_manifest_loads(self):
         rules = RuleRegistry.list_rules()
         assert len(rules) > 0
@@ -104,7 +103,6 @@ class TestRuleRegistry:
 
 
 class TestRuleDefinitionInstantiation:
-
     def test_basic_instantiation(self):
         rule = RuleDefinition(field="email", check_type="is_complete")
         assert rule.field == "email"
@@ -141,7 +139,6 @@ class TestRuleDefinitionInstantiation:
 
 
 class TestRuleDefinitionFieldParsing:
-
     def test_simple_string_field(self):
         rule = RuleDefinition(field="email", check_type="is_complete")
         assert rule.field == "email"
@@ -158,16 +155,20 @@ class TestRuleDefinitionFieldParsing:
         rule = RuleDefinition(field=["email"], check_type="is_complete")
         assert rule.field == "email"
 
-    def test_quoted_field_stripped(self):
-        rule = RuleDefinition(field='"email"', check_type="is_complete")
-        assert rule.field == "email"
+    @pytest.mark.parametrize("name", ['"email"', "'q'", "[z]", "a,b", "x ", " y"])
+    def test_column_names_are_preserved(self, name):
+        rule = RuleDefinition(field=name, check_type="is_complete")
+        assert rule.field == name
+
+    def test_empty_field_list_reports_a_clear_error(self):
+        with pytest.raises(ValueError, match="column"):
+            RuleDefinition(field=[], check_type="is_complete")
 
 
 # RuleDefinition — value parsing
 
 
 class TestRuleDefinitionValueParsing:
-
     def test_none_value(self):
         rule = RuleDefinition(field="email", check_type="is_complete", value=None)
         assert rule.value is None
@@ -205,6 +206,19 @@ class TestRuleDefinitionValueParsing:
 
 
 class TestRuleDefinitionFromDict:
+    @pytest.mark.parametrize(
+        "value, expected",
+        [
+            (["1", "2", "007", "-4", "2.5"], [1, 2, "007", -4, 2.5]),
+            ('["2024-01-01", "1", "007"]', ["2024-01-01", 1, "007"]),
+            ("[2024-01-01, b, 1, 007, NULL]", ["2024-01-01", "b", 1, "007", "NULL"]),
+        ],
+    )
+    def test_list_values_only_coerce_numbers(self, value, expected):
+        rule = RuleDefinition.from_dict(
+            {"field": "code", "check_type": "is_in", "value": value}
+        )
+        assert rule.value == expected
 
     def test_from_dict_basic(self):
         rule = RuleDefinition.from_dict(
@@ -251,7 +265,9 @@ class TestRuleDefinitionFromDict:
         )
         assert rule.execute is False
 
-    @pytest.mark.parametrize("value", ["not_a_number", True, False, -0.1, 1.1, "inf", "-inf"])
+    @pytest.mark.parametrize(
+        "value", ["not_a_number", True, False, -0.1, 1.1, "inf", "-inf"]
+    )
     def test_from_dict_rejects_invalid_threshold(self, value):
         with pytest.raises(ValueError, match="threshold"):
             RuleDefinition.from_dict(
@@ -287,7 +303,6 @@ class TestRuleDefinitionFromDict:
 
 
 class TestRuleDefinitionMethods:
-
     def test_get_description(self):
         rule = RuleDefinition(field="email", check_type="is_complete")
         desc = rule.get_description()
@@ -359,9 +374,10 @@ class TestRuleDefinitionMethods:
 
 
 class TestRuleDefinitionTolerance:
-
     def test_default_is_none(self):
-        assert RuleDefinition(field="x", check_type="has_mean", value=1).tolerance is None
+        assert (
+            RuleDefinition(field="x", check_type="has_mean", value=1).tolerance is None
+        )
 
     @pytest.mark.parametrize(
         "raw,expected",

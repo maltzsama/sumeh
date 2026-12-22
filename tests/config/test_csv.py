@@ -133,8 +133,8 @@ email,is_complete,,1.0,ROW,completeness
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"), [("", 1.0), ("  ", 1.0), ("NaN", 1.0),
-                          ("0", 0.0), ("0.75", 0.75), ("1", 1.0)]
+    ("raw", "expected"),
+    [("", 1.0), ("  ", 1.0), ("NaN", 1.0), ("0", 0.0), ("0.75", 0.75), ("1", 1.0)],
 )
 def test_load_threshold_default_and_range(tmp_path, raw, expected):
     csv = write_csv(tmp_path, f"field,check_type,threshold\nemail,is_complete,{raw}\n")
@@ -302,7 +302,6 @@ def test_load_rules_csv_parses_execute_column(tmp_path):
 
 
 class TestCsvTolerance:
-
     def test_tolerance_column_loaded(self, tmp_path):
         from sumeh.config.csv import load_rules_csv
 
@@ -342,3 +341,55 @@ class TestCsvTolerance:
         save_rules_csv(rules, p)
         loaded = load_rules_csv(p)
         assert [r.tolerance for r in loaded] == [0.1, None]
+
+
+@pytest.mark.parametrize("value", [0, False, "0123", "NULL", "", ["007", False, None]])
+def test_value_and_disabled_flag_survive_csv_roundtrip(tmp_path, value):
+    path = tmp_path / "rules.csv"
+    rule = RuleDefinition(
+        field="a,b", check_type="is_equal", value=value, execute=False
+    )
+    save_rules_csv([rule], path)
+    (loaded,) = load_rules_csv(path)
+    assert type(loaded.value) is type(value)
+    assert loaded.value == value
+    assert loaded.execute is False
+    assert loaded.field == "a,b"
+
+
+def test_bom_header_variations_and_blanks(tmp_path):
+    path = tmp_path / "rules.csv"
+    path.write_text(
+        " Field , CHECK_TYPE , VALUE\nx,is_equal,007\n,,\ny,is_equal,0123\n",
+        encoding="utf-8-sig",
+    )
+    assert [rule.value for rule in load_rules_csv(path)] == ["007", "0123"]
+
+
+def test_csv_errors_name_file_and_line(tmp_path):
+    path = write_csv(tmp_path, "field;check_type\nx;is_complete\n")
+    with pytest.raises(ValueError, match=r"rules.csv:1: missing required column"):
+        load_rules_csv(path)
+    path.write_text("field,check_type\nx,is_complete\n,invalid\n")
+    with pytest.raises(ValueError, match=r"rules.csv:3: field and check_type"):
+        load_rules_csv(path)
+
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_csv_column_names_follow_dataframe_labels(tmp_path, backend):
+    import importlib
+
+    pd = pytest.importorskip("pandas")
+    pytest.importorskip(backend)
+    engine = importlib.import_module(f"sumeh.engines.{backend}")
+    fields = ["a,b", "x ", " y", "'q'", "[z]"]
+    frame = pd.DataFrame({field: [1] for field in fields})
+    if backend == "polars":
+        import polars as pl
+
+        frame = pl.from_pandas(frame)
+    path = tmp_path / "rules.csv"
+    rules = [RuleDefinition(field=field, check_type="is_complete") for field in fields]
+    save_rules_csv(rules, path)
+    result = engine.validate(frame, load_rules_csv(path))
+    assert [item.status.value for item in result.results] == ["PASS"] * len(fields)

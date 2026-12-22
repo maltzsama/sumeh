@@ -1,95 +1,87 @@
-"""
-CSV rule loader.
-
-Load validation rules from CSV files.
-"""
+"""Load and save validation rules in comma-separated CSV files."""
 
 import csv
+import json
 from pathlib import Path
-from typing import List, Union
+from typing import Any, List, Union
 
 from sumeh.core.rules.rule_definition import RuleDefinition
 
 
+def _read_value(raw: str | None) -> Any:
+    if raw is not None:
+        value = raw.strip()
+        # Distinguish quoted text and JSON booleans from legacy bare CSV values.
+        if value[:1] in ('"', "[", "{") or value in ("true", "false"):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                pass
+    return RuleDefinition._parse_value(raw)
+
+
 def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
-    """
-    Load validation rules from CSV file.
-
-    CSV Format:
-        field,check_type,value,threshold,tolerance,level,category,execute,id,filter
-        email,is_complete,,1.0,ROW,completeness
-        age,is_positive,,,ROW,comparison
-        age,is_between,"[0,120]",,ROW,comparison
-
-    Args:
-        filepath: Path to CSV file
-
-    Returns:
-        List of RuleDef objects
-
-    Example:
-        >>> rules = load_rules_csv("rules.csv")
-        >>> report = pandas.validate(df, rules)
-    """
+    """Load rules from a UTF-8 CSV with field and check_type columns."""
     filepath = Path(filepath)
 
     if not filepath.exists():
         raise FileNotFoundError(f"Rules file not found: {filepath}")
 
     rules = []
+    with filepath.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle, strict=True)
+        try:
+            headers = [name.strip().lower() for name in reader.fieldnames or []]
+            if len(set(headers)) != len(headers):
+                raise ValueError(f"{filepath}:1: duplicate CSV column")
+            required = {"field", "check_type"}
+            if missing := required.difference(headers):
+                raise ValueError(
+                    f"{filepath}:1: missing required column(s): {', '.join(sorted(missing))}"
+                )
+            reader.fieldnames = headers
 
-    with open(filepath, "r") as f:
-        reader = csv.DictReader(f)
-
-        for row in reader:
-            # Same parser as RuleDefinition.from_dict (lists, numbers, dates)
-            value = RuleDefinition._parse_value(row.get("value"))
-
-            threshold = RuleDefinition._parse_threshold(row.get("threshold"))
-
-            # Parse tolerance (optional column; invalid raises ValueError)
-            tolerance = RuleDefinition._parse_tolerance(row.get("tolerance"))
-
-            # Parse execute (absent or empty means True)
-            execute_raw = (row.get("execute") or "").strip()
-            execute = (
-                execute_raw.lower() in ("true", "1", "yes", "y", "t")
-                if execute_raw
-                else True
-            )
-
-            # Create RuleDef
-            rule = RuleDefinition(
-                field=row["field"],
-                check_type=row["check_type"],
-                value=value,
-                threshold=threshold,
-                tolerance=tolerance,
-                level=row.get("level", "ROW"),
-                category=row.get("category", "unknown"),
-                execute=execute,
-                id=row.get("rule_id") or row.get("id"),
-                filter=row.get("filter"),
-            )
-
-            rules.append(rule)
+            for row in reader:
+                if None in row:
+                    raise ValueError(
+                        f"{filepath}:{reader.line_num}: too many CSV fields"
+                    )
+                if not any(cell and cell.strip() for cell in row.values()):
+                    continue
+                try:
+                    field = row.get("field")
+                    check_type = (row.get("check_type") or "").strip()
+                    if field is None or not field.strip() or not check_type:
+                        raise ValueError("field and check_type must both be present")
+                    execute = (row.get("execute") or "").strip().lower()
+                    rule = RuleDefinition(
+                        field=field,
+                        check_type=check_type,
+                        value=_read_value(row.get("value")),
+                        threshold=RuleDefinition._parse_threshold(row.get("threshold")),
+                        tolerance=RuleDefinition._parse_tolerance(row.get("tolerance")),
+                        level=row.get("level") or "ROW",
+                        category=row.get("category") or "unknown",
+                        execute=not execute
+                        or execute in ("true", "1", "yes", "y", "t"),
+                        id=row.get("rule_id") or row.get("id"),
+                        filter=row.get("filter"),
+                    )
+                except ValueError as exc:
+                    raise ValueError(f"{filepath}:{reader.line_num}: {exc}") from exc
+                rules.append(rule)
+        except (csv.Error, UnicodeError) as exc:
+            raise ValueError(f"{filepath}:{reader.line_num or 1}: {exc}") from exc
 
     return rules
 
 
 def save_rules_csv(rules: List[RuleDefinition], filepath: Union[str, Path]):
-    """
-    Save validation rules to CSV file.
-
-    Args:
-        rules: List of RuleDef objects
-        filepath: Output path
-    """
+    """Save validation rules to a UTF-8 CSV."""
     filepath = Path(filepath)
-
-    with open(filepath, "w", newline="") as f:
+    with filepath.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(
-            f,
+            handle,
             fieldnames=[
                 "field",
                 "check_type",
@@ -98,32 +90,28 @@ def save_rules_csv(rules: List[RuleDefinition], filepath: Union[str, Path]):
                 "tolerance",
                 "level",
                 "category",
+                "execute",
                 "id",
                 "filter",
             ],
         )
-
         writer.writeheader()
-
         for rule in rules:
-            # Serialize value
-            import json
-
-            value = (
-                json.dumps(rule.value)
-                if isinstance(rule.value, (list, dict))
-                else str(rule.value or "")
-            )
-
+            value = rule.value
+            if isinstance(value, (str, list, dict, bool)):
+                value = json.dumps(value)
             writer.writerow(
                 {
-                    "field": rule.field,
+                    "field": json.dumps(rule.field)
+                    if isinstance(rule.field, list)
+                    else rule.field,
                     "check_type": rule.check_type,
                     "value": value,
                     "threshold": rule.threshold,
-                    "tolerance": "" if rule.tolerance is None else rule.tolerance,
+                    "tolerance": rule.tolerance,
                     "level": rule.level,
                     "category": rule.category or "unknown",
+                    "execute": str(rule.execute).lower(),
                     "id": rule.id,
                     "filter": rule.filter or "",
                 }
