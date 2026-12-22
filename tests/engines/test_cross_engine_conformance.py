@@ -243,3 +243,62 @@ def test_polars_matches_pandas_and_duckdb_for_edge_values(
         result = report.results[0]
         assert result.status is not ValidationStatus.ERROR, result.message
         assert result.pass_rate == pytest.approx(expected)
+
+
+def _pass_rate_all_engines(frame, rule):
+    """Pass rate of ``rule`` on pandas, dask, polars and DuckDB (not ERROR)."""
+    pl = pytest.importorskip("polars")
+    dd = pytest.importorskip("dask.dataframe")
+    pytest.importorskip("duckdb")
+    from sumeh.engines import dask as dask_engine
+    from sumeh.engines import duckdb, pandas, polars
+
+    reports = {
+        "pandas": pandas.validate(frame, [rule]),
+        "dask": dask_engine.validate(dd.from_pandas(frame, npartitions=2), [rule]),
+        "duckdb": duckdb.validate(frame, [rule]),
+        "polars": polars.validate(pl.from_pandas(frame, nan_to_null=False), [rule]),
+    }
+    rates = {}
+    for engine, report in reports.items():
+        result = report.results[0]
+        assert result.status is not ValidationStatus.ERROR, (engine, result.message)
+        rates[engine] = result.pass_rate
+    return rates
+
+
+@pytest.mark.parametrize("ordered", [False, True])
+@pytest.mark.parametrize(
+    ("check_type", "value", "expected"),
+    [
+        ("is_greater_than", "a", 3 / 4),
+        ("is_less_than", "c", 3 / 4),
+        ("is_greater_or_equal_than", "b", 3 / 4),
+        ("is_less_or_equal_than", "b", 3 / 4),
+        ("is_between", ["b", "c"], 3 / 4),
+        ("is_equal", "a", 2 / 4),
+    ],
+)
+def test_categorical_columns_compare_by_value(ordered, check_type, value, expected):
+    # NULL rows pass (spec section A); categories compare like plain values.
+    dtype = pd.CategoricalDtype(["a", "b", "c"], ordered=ordered)
+    frame = pd.DataFrame({"c": pd.Series(["a", "c", "b", None], dtype=dtype)})
+    rule = RuleDefinition(field="c", check_type=check_type, value=value)
+    rates = _pass_rate_all_engines(frame, rule)
+    assert rates == {e: pytest.approx(expected) for e in rates}
+
+
+@pytest.mark.parametrize(
+    ("series", "pattern", "expected"),
+    [
+        (pd.Series([10, None, 25, 7], dtype="Int64"), r"^\d{2}$", 3 / 4),
+        (pd.Series([1.5, None, 25.0], dtype="Float64"), r"^\d+\.\d$", 1.0),
+        (pd.Series([None, None], dtype="Float64"), r"^\d+$", 1.0),
+    ],
+)
+def test_has_pattern_on_nullable_numeric_columns(series, pattern, expected):
+    # Non-string columns match their text form (spec section E); NULL passes.
+    frame = pd.DataFrame({"n": series})
+    rule = RuleDefinition(field="n", check_type="has_pattern", value=pattern)
+    rates = _pass_rate_all_engines(frame, rule)
+    assert rates == {e: pytest.approx(expected) for e in rates}

@@ -19,6 +19,14 @@ from sumeh.core.logic.date_format import is_iso_format, parse_format
 from sumeh.core.logic.table_checks import schema_metric
 from sumeh.engines.pandas.dates import date_fail_mask, date_format_fail_mask
 
+
+def _plain(col):
+    """Compare categorical columns by value, like the other engines."""
+    if isinstance(col.dtype, pd.CategoricalDtype):
+        return col.astype(object)
+    return col
+
+
 def _fail_count(fail_mask, *columns):
     """
     Lazy count of failing rows under null-ignoring semantics: a row fails only
@@ -93,7 +101,7 @@ class MultiFieldUniquenessAnalyzer:
 class ComparisonAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col = df[rule.field]
+        col = _plain(df[rule.field])
         val = rule.value
         check = rule.check_type
 
@@ -126,7 +134,7 @@ class ComparisonAnalyzer:
 class BetweenAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col = df[rule.field]
+        col = _plain(df[rule.field])
         min_val, max_val = rule.value[0], rule.value[1]
 
         # Logic: Fail if (Value < Min) OR (Value > Max)
@@ -137,8 +145,8 @@ class BetweenAnalyzer:
 class ColumnComparisonAnalyzer:
     @staticmethod
     def analyze(df: dd.DataFrame, rule: RuleDefinition):
-        col1 = df[rule.field]
-        col2 = df[rule.value]  # rule.value holds the other column name
+        col1 = _plain(df[rule.field])
+        col2 = _plain(df[rule.value])  # rule.value holds the other column name
 
         fail_mask = col1 != col2
         return _fail_count(fail_mask, col1, col2)

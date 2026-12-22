@@ -18,6 +18,17 @@ from sumeh.core.logic.table_checks import (
 )
 from sumeh.engines.pandas.dates import date_fail_mask, date_format_fail_mask
 
+
+def _plain(series: pd.Series) -> pd.Series:
+    """
+    Categorical columns compare by their values, like plain columns (and like
+    the other engines). Unordered categoricals otherwise reject ``<``/``>``.
+    """
+    if isinstance(series.dtype, pd.CategoricalDtype):
+        return series.astype(object)
+    return series
+
+
 def _fail_where_present(fail_mask: pd.Series, *columns: pd.Series) -> pd.Series:
     """
     Null-ignoring rule semantics: a row fails only if it violates the rule AND
@@ -174,26 +185,27 @@ class ComparisonAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         total = len(df)
+        col = _plain(df[field])
 
         # Determine comparison
         if check_type == "is_equal":
-            fail_mask = df[field] != threshold
+            fail_mask = col != threshold
         elif check_type == "is_greater_than":
-            fail_mask = df[field] <= threshold
+            fail_mask = col <= threshold
         elif check_type == "is_less_than":
-            fail_mask = df[field] >= threshold
+            fail_mask = col >= threshold
         elif check_type == "is_greater_or_equal_than":
-            fail_mask = df[field] < threshold
+            fail_mask = col < threshold
         elif check_type == "is_less_or_equal_than":
-            fail_mask = df[field] > threshold
+            fail_mask = col > threshold
         elif check_type == "is_positive":
-            fail_mask = df[field] <= 0
+            fail_mask = col <= 0
         elif check_type == "is_negative":
-            fail_mask = df[field] >= 0
+            fail_mask = col >= 0
         elif check_type == "is_in_millions":
-            fail_mask = df[field] < 1_000_000
+            fail_mask = col < 1_000_000
         elif check_type == "is_in_billions":
-            fail_mask = df[field] < 1_000_000_000
+            fail_mask = col < 1_000_000_000
         else:
             raise ValueError(f"Unknown comparison: {check_type}")
 
@@ -229,9 +241,8 @@ class BetweenAnalyzer:
 
         min_val, max_val = bounds
         total = len(df)
-        fail_mask = _fail_where_present(
-            ~df[field].between(min_val, max_val), df[field]
-        )
+        col = _plain(df[field])
+        fail_mask = _fail_where_present(~col.between(min_val, max_val), df[field])
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
         pass_rate = (total - fail_count) / total if total > 0 else 1.0
@@ -262,7 +273,7 @@ class ColumnComparisonAnalyzer:
 
         total = len(df)
         fail_mask = _fail_where_present(
-            df[field] != df[other_field], df[field], df[other_field]
+            _plain(df[field]) != _plain(df[other_field]), df[field], df[other_field]
         )
         fail_count = int(fail_mask.sum())
         fail_row_ids = df.index[fail_mask].tolist()
@@ -344,7 +355,10 @@ class PatternAnalyzer:
         total = len(df)
         # Stringify only non-missing values so NaN/None never become "nan"/"None"
         series = df[field]
-        text = series.where(series.isna(), series.astype(str))
+        # (object round trip: masked Int64/Float64 cannot hold strings, and
+        # nullable ints must render as "10", not "10.0").
+        text = _plain(series).astype(object).where(series.notna(), None)
+        text = text.map(lambda v: v if v is None else str(v))
         # Search semantics (re.search), unanchored; missing values pass
         fail_mask = _fail_where_present(
             ~text.str.contains(pattern, regex=True, na=False), series
