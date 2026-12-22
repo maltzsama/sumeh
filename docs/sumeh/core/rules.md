@@ -19,6 +19,12 @@ checked by a cross-engine conformance test.
 `is_in`, `not_contained_in`, `not_in` and `has_pattern`. Completeness is the job
 of `is_complete`.
 
+The `value` of the membership rules must be a list; a scalar (for example the
+string `"a,b"`) is an `ERROR` on every engine. `None` entries in the list are
+ignored (they match nothing, because `NULL` rows already pass), so
+`not_in ["a", None]` fails only `"a"`. An empty list contains nothing:
+`is_in []` fails every non-`NULL` row and `not_in []` passes every row.
+
 **B. Completeness.** `is_complete` fails `NULL` rows; `are_complete` fails rows
 where any listed field is `NULL`.
 

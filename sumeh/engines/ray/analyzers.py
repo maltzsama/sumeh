@@ -128,6 +128,8 @@ class MembershipAnalyzer:
         field = rule.field
         allowed = rule.value
         check_type = rule.check_type
+        if not isinstance(allowed, list):
+            raise ValueError("Membership check requires list of values")
 
         def count_failures(batch: pd.DataFrame) -> pd.DataFrame:
             col = batch[field]
