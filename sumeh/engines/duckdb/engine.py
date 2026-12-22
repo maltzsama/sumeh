@@ -12,7 +12,11 @@ import pandas as pd
 import sqlglot
 import sqlglot.expressions as exp
 
-from sumeh.core.engine_support import merge_results, split_skipped
+from sumeh.core.engine_support import (
+    build_error_result,
+    merge_results,
+    split_skipped,
+)
 from sumeh.core.models.validation import (
     ValidationLevel,
     ValidationReport,
@@ -136,6 +140,7 @@ def validate(
                 total_rows=total_rows,
             )
         results = merge_results(len(rules), executed, skipped)
+        _flag_unevaluable_satisfies(con, table_name, rules, results)
 
         # --- Bifurcation (optional) ---
         df_validated = None
@@ -201,6 +206,41 @@ def _pair_results_with_rules(rules: List[RuleDefinition], results: list):
         return list(zip(rules, results, strict=True))
     by_id = {r.id: r for r in rules}
     return [(by_id[res.rule_id], res) for res in results if res.rule_id in by_id]
+
+
+def _flag_unevaluable_satisfies(
+    con: duckdb.DuckDBPyConnection,
+    table_name: str,
+    rules: List[RuleDefinition],
+    results: list,
+) -> None:
+    """
+    Turn a ``satisfies`` whose condition cannot be evaluated as a boolean into
+    an ERROR result for that rule only (as on pandas, polars and dask).
+
+    The pass-rate metric tolerates a non-boolean condition (``satisfies`` with
+    ``"a"`` on a DOUBLE column) and reports FAIL, while the strict per-row
+    predicate used for bifurcation does not bind. Binding that predicate on an
+    empty result (``LIMIT 0``) is cheap and only runs for ``satisfies`` rules.
+    """
+    for i, rule in enumerate(rules):
+        if rule.check_type != "satisfies" or i >= len(results):
+            continue
+        if results[i].status in (ValidationStatus.SKIPPED, ValidationStatus.ERROR):
+            continue
+        condition = row_fail_condition(rule)
+        if condition is None:
+            continue
+        probe = (
+            exp.select(exp.alias_(condition, "ok"))
+            .from_(table_expr(table_name, "duckdb"))
+            .limit(0)
+            .sql(dialect="duckdb")
+        )
+        try:
+            con.execute(probe)
+        except Exception as e:
+            results[i] = build_error_result(rule, f"Error: {e}")
 
 
 def _bifurcate(
