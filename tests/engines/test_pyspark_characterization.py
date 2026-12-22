@@ -325,3 +325,61 @@ def test_no_runnable_rules_still_reports_total_rows(spark):
     )
     assert report.total_rows == 7
     assert str(report.results[0].status) == "ValidationStatus.SKIPPED"
+
+
+# ---------------------------------------------------------------------------
+# Split
+# ---------------------------------------------------------------------------
+
+
+def _plan_text(df):
+    return df._jdf.queryExecution().optimizedPlan().toString()
+
+
+def test_split_matches_the_error_column(spark):
+    R = RuleDefinition
+    df = make_df(spark)
+    report = validate(
+        df,
+        [
+            R(field="name", check_type="is_complete"),
+            R(field="age", check_type="is_between", value=[18, 45]),
+            R(field="key", check_type="is_unique"),
+            R(field="grp", check_type="is_primary_key"),
+            R(field="id", check_type="is_complete"),  # passes: flags nothing
+            R(field="tag", check_type="has_cardinality", value=1, level="TABLE"),
+        ],
+    )
+    good, bad = report.split()
+    rows = report.df_validated.to_native().collect()
+
+    assert good.columns == df.columns
+    assert bad.columns == [*df.columns, "_dq_errors"]
+    assert {r["id"] for r in good.collect()} == {
+        r["id"] for r in rows if not r["_dq_errors"]
+    }
+    assert {r["id"]: r["_dq_errors"] for r in bad.collect()} == {
+        r["id"]: r["_dq_errors"] for r in rows if r["_dq_errors"]
+    }
+
+
+def test_split_of_mixed_rows_without_window_rules(spark):
+    rule = RuleDefinition(field="age", check_type="is_greater_than", value=26)
+    good, bad = validate(make_df(spark), [rule]).split()
+    assert sorted(r["id"] for r in good.collect()) == [1, 3, 5, 6, 7]
+    assert sorted(r["id"] for r in bad.collect()) == [2, 4]
+
+
+def test_good_split_does_not_build_the_error_array(spark):
+    rule = RuleDefinition(field="age", check_type="is_greater_than", value=26)
+    good, bad = validate(make_df(spark), [rule]).split()
+    assert "filter(array(" not in _plan_text(good)
+    assert "filter(array(" in _plan_text(bad)
+
+
+def test_split_without_failing_rules_keeps_every_row(spark):
+    rule = RuleDefinition(field="id", check_type="is_complete")
+    good, bad = validate(make_df(spark), [rule]).split()
+    assert good.count() == 7
+    assert bad.count() == 0
+    assert "_dq_errors" in bad.columns

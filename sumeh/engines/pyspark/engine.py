@@ -6,7 +6,8 @@ Zero UDFs. Pure Column API. Scales to Petabytes.
 
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from functools import reduce
+from typing import Any, Dict, List, Optional, Tuple
 
 from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
@@ -68,19 +69,15 @@ def validate(
 
     results = [*row_results, *table_results]
 
-    if row_rules:
-        df = df.withColumn(
-            "_dq_errors", _build_errors_column(df, row_rules, row_results)
-        )
-    else:
-        df = df.withColumn("_dq_errors", F.array().cast(ArrayType(_error_schema())))
+    errors, failed = _build_errors_column(df, row_rules, row_results)
+    df = df.withColumn("_dq_errors", errors)
 
     results = merge_results(len(rules), results, skipped, order)
 
     execution_time_ms = (time.time() - start_time) * 1000
 
     # Wrap in ValidatedSparkDataFrame
-    validated_wrapper = ValidatedSparkDataFrame(df)
+    validated_wrapper = ValidatedSparkDataFrame(df, failed)
 
     return ValidationReport(
         results=results,
@@ -288,16 +285,24 @@ def _build_errors_column(
     df: DataFrame,
     rules: List[RuleDefinition],
     results: List[ValidationResult],
-) -> Column:
+) -> Tuple[Column, Optional[Column]]:
     """
-    ``_dq_errors`` as an array of structs, one per FAIL rule the row violates.
+    Returns ``(errors, failed)``.
+
+    ``errors`` is ``_dq_errors`` as an array of structs, one per FAIL rule the row
+    violates.
 
     Each entry is ``when(fail_condition, struct)`` where ``fail_condition`` is
     the same Column that produced the rule's metric; NULL entries are removed
     with ``filter``. No row ids are collected or shipped to the plan.
+
+    ``failed`` is the OR of the same conditions: TRUE exactly for the rows with
+    a non-empty ``errors``, without building the array. None if no rule flags
+    rows.
     """
     timestamp = datetime.now(timezone.utc).isoformat()
     entries = []
+    conditions = []
     for rule, result in zip(rules, results, strict=True):
         if result.status != ValidationStatus.FAIL:
             continue
@@ -321,7 +326,9 @@ def _build_errors_column(
             ]
         )
         entries.append(F.when(fail, error))
+        conditions.append(fail)
 
     if not entries:
-        return F.array().cast(ArrayType(_error_schema()))
-    return F.filter(F.array(*entries), lambda e: e.isNotNull())
+        return F.array().cast(ArrayType(_error_schema())), None
+    errors = F.filter(F.array(*entries), lambda e: e.isNotNull())
+    return errors, reduce(lambda a, b: a | b, conditions)
