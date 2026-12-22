@@ -80,10 +80,41 @@ SAFE_DATE = {
 
 
 @pytest.mark.parametrize("dialect", sorted(SAFE_DATE))
-def test_validate_date_format_uses_native_safe_cast(dialect):
+def test_validate_date_format_iso_never_casts_the_raw_column(dialect):
+    # ISO is the guarded path of the other date rules (regex + calendar check);
+    # only the 10-character prefix inside the guarded branch is cast.
     sql = _sql(_rule("dt", "validate_date_format", "%Y-%m-%d"), dialect)
-    assert SAFE_DATE[dialect] in sql
-    assert "CAST(dt AS DATE)" not in sql.replace(SAFE_DATE[dialect], "")
+    assert SAFE_DATE[dialect] not in sql
+    assert "[1-9][0-9]{3})-[0-9]{2}-[0-9]{2}" in sql  # ISO regex, year 0001-9999
+    assert "SUBSTRING(TRIM(CAST(dt AS" in " ".join(sql.split())  # the prefix
+
+
+ISO_ROWS = [
+    (1, "2024-01-01"),  # valid
+    (2, "2024-1-1"),  # single-digit month and day
+    (3, "2026/01/15"),  # slashes
+    (4, "2024-01-01T25:00:00"),  # time parts are not checked
+    (5, "2024-01-01 23:59:60"),  # time parts are not checked
+    (6, "2024-02-30"),  # impossible date
+    (7, "2024-02-29T10:00:00Z"),  # valid with a time and an offset
+    (8, "0000-01-01"),  # year 0000 is not a date
+    (9, "0000-02-29"),
+    (10, "0001-01-01"),  # first valid date
+    (11, "9999-12-31"),  # last valid date
+    (12, None),  # missing values pass
+]
+
+
+@pytest.mark.parametrize("value", ["%Y-%m-%d", None, ""])
+@pytest.mark.parametrize("dialect", ["duckdb", "redshift"])
+def test_validate_date_format_iso_matches_the_date_rules(dialect, value):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(id INT, dt VARCHAR)")
+    con.executemany("INSERT INTO orders VALUES (?, ?)", ISO_ROWS)
+    cond = row_fail_condition(_rule("dt", "validate_date_format", value), dialect)
+    sql = f"SELECT id FROM orders WHERE {cond.sql(dialect=dialect)} ORDER BY id"
+    stmts = sqlglot.transpile(sql, read=dialect, write="duckdb")
+    assert [r[0] for r in con.execute(stmts[0]).fetchall()] == [2, 3, 6, 8, 9]
 
 
 @pytest.mark.parametrize("dialect", ALL)
@@ -244,12 +275,13 @@ def test_guarded_dialects_have_no_try_cast(dialect):
         assert "TRY_CAST" not in sql.upper()
         assert "SAFE_CAST" not in sql.upper()
         # ISO regex guard, calendar check and the CAST only in the guarded branch
-        assert "[0-9]{4}-[0-9]{2}-[0-9]{2}" in sql
+        assert "[1-9][0-9]{3})-[0-9]{2}-[0-9]{2}" in sql
         assert "% 400" in sql
-    snow = _sql(_rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake")
-    assert (
-        "TRY_TO_DATE(SUBSTRING(TRIM(CAST(dt AS VARCHAR)), 1, 10), 'YYYY-MM-DD')" in snow
+    snow = " ".join(
+        _sql(_rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake").split()
     )
+    assert "TRY_TO_DATE( SUBSTRING(TRIM(CAST(SUBSTRING(TRIM(CAST(dt AS" in snow
+    assert "'YYYY-MM-DD' )" in snow
 
 
 @pytest.mark.parametrize("dialect", GUARDED)
@@ -414,3 +446,33 @@ def test_snowflake_satisfies_regex_keeps_native_anchored_match(fn):
 def test_snowflake_has_pattern_still_searches():
     sql = _sql(_rule("s", "has_pattern", "a"), "snowflake")
     assert "REGEXP_INSTR" in sql.upper()
+
+
+# The compiler has no column types: a string value is compiled as a string
+# literal and the warehouse decides (implicit cast or error). A number is
+# compiled as a number. The rule loaders turn numeric text into numbers.
+@pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize(
+    "check, literal",
+    [("is_greater_than", ">"), ("is_equal", "=")],
+)
+def test_string_and_numeric_values_compile_to_different_literals(
+    dialect, check, literal
+):
+    as_text = _sql(_rule("amount", check, "10"), dialect)
+    as_number = _sql(_rule("amount", check, 10), dialect)
+    assert f"amount {literal} '10'" in " ".join(as_text.split())
+    assert f"amount {literal} 10" in " ".join(as_number.split())
+    assert "'10'" not in as_number
+
+
+def test_numeric_text_from_a_loader_is_a_number():
+    loaded = RuleDefinition.from_dict(
+        {"field": "amount", "check_type": "is_greater_than", "value": "10"}
+    )
+    assert loaded.value == 10
+    sql = " ".join(_sql(loaded, "bigquery").split())
+    assert "amount > 10" in sql
+    assert (
+        RuleDefinition(field="amount", check_type="is_equal", value="10").value == "10"
+    )
