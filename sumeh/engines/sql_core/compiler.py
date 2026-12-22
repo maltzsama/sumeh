@@ -56,7 +56,11 @@ def compile_rules_to_sql(
             )
             expression_ast = analyzer.analyze(rule, exp.column(flag_alias))
         else:
-            expression_ast = adapt_for_dialect(analyzer.analyze(rule), dialect)
+            if getattr(analyzer, "dialect_aware", False):
+                expression_ast = analyzer.analyze(rule, dialect=dialect)
+            else:
+                expression_ast = analyzer.analyze(rule)
+            expression_ast = adapt_for_dialect(expression_ast, dialect)
 
         if rule.filter:
             filter_condition = cast(

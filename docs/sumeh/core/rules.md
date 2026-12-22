@@ -141,9 +141,13 @@ guard from the format (no dialect-specific parsing), so every engine agrees.
 **I. `satisfies`.** `value` is a SQL boolean condition written by the caller. A
 row passes only when it is `TRUE`: `FALSE` and `NULL` (an unknown comparison,
 such as `age > 0` with a missing `age`) fail it, on every engine. Write
-`age IS NULL OR age > 0` to let missing values through. The condition is parsed
-with SQLGlot and evaluated as SQL, never as Python: by the engine on the SQL
-engines, `pl.sql_expr` on polars, `F.expr` on pyspark and DuckDB on pandas and
+`age IS NULL OR age > 0` to let missing values through. The condition is SQL
+written in the target engine's dialect (BigQuery backtick identifiers and
+`REGEXP_CONTAINS(s, r'a\d')`, DuckDB `s ~ 'a'`, ...). It is parsed with
+SQLGlot in that dialect and passed through unchanged, so its semantics are the
+engine's own: for example `RLIKE` / `REGEXP_LIKE` match the whole string on
+Snowflake and search on most other engines, and sumeh does not rewrite them. It
+is evaluated as SQL, never as Python: by the engine on the SQL engines, `pl.sql_expr` on polars, `F.expr` on pyspark and DuckDB on pandas and
 dask (`pip install 'sumeh[duckdb]'`). A condition that is not boolean (for
 example `value: "a"` on a numeric column) is an `ERROR` for that rule only, and
 every other rule is still reported. Sanitizing the condition is the caller's

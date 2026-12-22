@@ -356,3 +356,61 @@ def test_completeness_and_sum_on_no_matching_rows_in_duckdb():
     row = _run(sql, "duckdb")[0]
     assert row[0] is None and row[1] is None  # no rows: resolved as "empty passes"
     assert row[2] == 0
+
+
+# ---- satisfies: the condition is SQL in the target engine's dialect ----
+
+
+def _sat(value):
+    return _rule("x", "satisfies", value)
+
+
+@pytest.mark.parametrize("dialect", ["bigquery", "doris"])
+def test_satisfies_backtick_identifiers(dialect):
+    sql = _sql(_sat("`my col` > 1"), dialect)
+    assert "`my col` > 1" in sql
+    assert sqlglot.parse_one(sql, read=dialect)
+    assert "`my col` > 1" in row_fail_condition(_sat("`my col` > 1"), dialect).sql(
+        dialect=dialect
+    )
+
+
+def test_satisfies_bigquery_regexp_contains_raw_string():
+    sql = _sql(_sat("REGEXP_CONTAINS(s, r'a\\d')"), "bigquery")
+    assert "REGEXP_CONTAINS" in sql
+    assert sqlglot.parse_one(sql, read="bigquery")
+
+
+def test_satisfies_bigquery_double_quoted_string_is_a_literal():
+    cond = row_fail_condition(_sat('s = "it\'s"'), "bigquery")
+    literals = [n.this for n in cond.find_all(sqlglot.exp.Literal)]
+    assert "it's" in literals
+    assert not list(cond.find_all(sqlglot.exp.Identifier)) or all(
+        i.name != "it's" for i in cond.find_all(sqlglot.exp.Identifier)
+    )
+
+
+def test_satisfies_duckdb_tilde_regex():
+    sql = _sql(_sat("s ~ 'a+'"), "duckdb")
+    assert sqlglot.parse_one(sql, read="duckdb")
+    assert row_fail_condition(_sat("s ~ 'a+'"), "duckdb") is not None
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_satisfies_default_condition_compiles_everywhere(dialect):
+    sql = _sql(_sat("amount > 0 AND status <> 'x'"), dialect)
+    assert sqlglot.parse_one(sql, read=dialect)
+
+
+@pytest.mark.parametrize("fn", ["RLIKE(s, 'a')", "REGEXP_LIKE(s, 'a')"])
+def test_snowflake_satisfies_regex_keeps_native_anchored_match(fn):
+    sql = _sql(_sat(fn), "snowflake")
+    assert "REGEXP_INSTR" not in sql.upper()
+    assert "RLIKE" in sql.upper() or "REGEXP_LIKE" in sql.upper()
+    fail = row_fail_condition(_sat(fn), "snowflake").sql(dialect="snowflake")
+    assert "REGEXP_INSTR" not in fail.upper()
+
+
+def test_snowflake_has_pattern_still_searches():
+    sql = _sql(_rule("s", "has_pattern", "a"), "snowflake")
+    assert "REGEXP_INSTR" in sql.upper()

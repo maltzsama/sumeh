@@ -6,7 +6,7 @@ Achieves parity with Pandas engine features (Dates, Patterns, Multi-field).
 """
 
 import datetime
-from typing import cast
+from typing import Optional, cast
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -20,7 +20,7 @@ from sumeh.core.logic.dates import (
 )
 from sumeh.core.logic.date_format import DateFormat, is_iso_format, parse_format
 from sumeh.core.rules.rule_definition import RuleDefinition
-from sumeh.engines.sql_core.dialects import _int_part, calendar_check
+from sumeh.engines.sql_core.dialects import USER_SQL_META, _int_part, calendar_check
 
 # ============================================================================
 # HELPER FUNCTIONS
@@ -55,13 +55,28 @@ class RowAnalyzer:
     from it, so they cannot disagree. A NULL condition counts as failing.
     """
 
+    #: True when ``row_condition`` takes a ``dialect`` argument (conditions
+    #: written by the user in the target engine's SQL, e.g. ``satisfies``).
+    dialect_aware = False
+
     @staticmethod
     def row_condition(rule: RuleDefinition) -> exp.Expression:
         raise NotImplementedError
 
     @classmethod
-    def analyze(cls, rule: RuleDefinition) -> exp.Expression:
-        return _pass_rate(cls.row_condition(rule))
+    def condition_for(
+        cls, rule: RuleDefinition, dialect: Optional[str] = None
+    ) -> exp.Expression:
+        """``row_condition`` with the target dialect when the analyzer uses it."""
+        if cls.dialect_aware:
+            return cls.row_condition(rule, dialect)  # type: ignore[call-arg]
+        return cls.row_condition(rule)
+
+    @classmethod
+    def analyze(
+        cls, rule: RuleDefinition, dialect: Optional[str] = None
+    ) -> exp.Expression:
+        return _pass_rate(cls.condition_for(rule, dialect))
 
 
 def _window_duplicate_condition(fields: list) -> exp.Expression:
@@ -339,14 +354,24 @@ class LegitAnalyzer(RowAnalyzer):
 
 
 class SatisfiesAnalyzer(RowAnalyzer):
+    dialect_aware = True
+
     @staticmethod
-    def row_condition(rule: RuleDefinition) -> exp.Expression:
+    def row_condition(
+        rule: RuleDefinition, dialect: Optional[str] = None
+    ) -> exp.Expression:
         """
-        Parses rule.value as a raw SQL condition via SQLGlot.
-        Input sanitization is the caller's responsibility.
+        Parses rule.value as a raw SQL condition via SQLGlot, read in the
+        target engine's ``dialect`` (the condition is that engine's SQL and
+        passes through with that meaning). Input sanitization is the caller's
+        responsibility.
         """
-        cond = sqlglot.condition(str(rule.value))
-        return cast(exp.Expression, cond)
+        cond = cast(exp.Expression, sqlglot.condition(str(rule.value), dialect=dialect))
+        # Mark user-written regex matches: dialect adaptation must not rewrite
+        # them (their semantics are the engine's own).
+        for node in cond.find_all(exp.RegexpLike):
+            node.meta[USER_SQL_META] = True
+        return cond
 
 
 # ============================================================================

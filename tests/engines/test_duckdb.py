@@ -520,3 +520,16 @@ class TestDuckDBValidate:
         rules = [RuleDefinition(field="user_id", check_type="is_unique")]
         report = validate(df, rules)
         assert report.execution_time_ms > 0
+
+
+@pytest.mark.parametrize("bifurcate", [False, True])
+def test_satisfies_is_read_in_duckdb_dialect(bifurcate):
+    """A DuckDB-only construct (``~`` regex) works with and without bifurcate."""
+    df = pd.DataFrame({"s": ["abc", "xyz"]})
+    rules = [RuleDefinition(field="s", check_type="satisfies", value="s ~ '^a'")]
+    report = validate(df, rules, bifurcate=bifurcate)
+    assert report.results[0].status == ValidationStatus.FAIL
+    assert report.results[0].pass_rate == 0.5
+    if bifurcate:
+        errors = report.df_validated.to_native()["_dq_errors"].tolist()
+        assert [len(e) for e in errors] == [0, 1]

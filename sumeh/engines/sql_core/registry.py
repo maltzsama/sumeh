@@ -156,7 +156,12 @@ def row_fail_condition(
     elif hasattr(analyzer, "row_condition"):
         condition = exp.Not(
             this=exp.Coalesce(
-                this=analyzer.row_condition(rule), expressions=[exp.false()]
+                this=(
+                    analyzer.condition_for(rule, dialect)
+                    if hasattr(analyzer, "condition_for")
+                    else analyzer.row_condition(rule)
+                ),
+                expressions=[exp.false()],
             )
         )
     if condition is None:

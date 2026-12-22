@@ -228,7 +228,7 @@ def _flag_unevaluable_satisfies(
             continue
         if results[i].status in (ValidationStatus.SKIPPED, ValidationStatus.ERROR):
             continue
-        condition = row_fail_condition(rule)
+        condition = row_fail_condition(rule, "duckdb")
         if condition is None:
             continue
         probe = (
@@ -269,7 +269,7 @@ def _bifurcate(
             or result.level != ValidationLevel.ROW
         ):
             continue
-        fail_cond = row_fail_condition(rule)
+        fail_cond = row_fail_condition(rule, "duckdb")
         if fail_cond is None:
             continue
         if rule.filter:
