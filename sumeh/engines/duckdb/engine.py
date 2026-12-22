@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import List, Union, Any, Optional, cast
 
 import duckdb
+import pandas as pd
 import sqlglot
 import sqlglot.expressions as exp
 
@@ -139,7 +140,13 @@ def validate(
         # --- Bifurcation (optional) ---
         df_validated = None
         if bifurcate:
-            df_validated = _bifurcate(con, table_name, rules, results)
+            df_validated = _bifurcate(
+                con,
+                table_name,
+                rules,
+                results,
+                index=df.index if isinstance(df, pd.DataFrame) else None,
+            )
 
         return ValidationReport(
             results=results,
@@ -181,6 +188,9 @@ _ERROR_STRUCT_TYPE = "STRUCT({})".format(
 )
 
 
+_ROW_ID = "__sumeh_row_id"
+
+
 def _sql_str(value: Any) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -198,6 +208,7 @@ def _bifurcate(
     table_name: str,
     rules: List[RuleDefinition],
     results: list,
+    index: Optional[pd.Index] = None,
 ) -> ValidatedDuckDBDataFrame:
     """
     Build the validated frame: every input row plus a ``_dq_errors`` list of
@@ -257,10 +268,25 @@ def _bifurcate(
         )
 
     describe = exp.Describe(this=source.copy()).sql(dialect="duckdb")
-    columns = [row[0] for row in con.execute(describe).fetchall()]
-    star = exp.Star()
-    if "_dq_errors" in columns:
-        star.set("except", [exp.column("_dq_errors")])
+    # Explicit column lists (no ``SELECT * EXCLUDE``): the sqlglot arg name for
+    # EXCLUDE differs across versions. A pre-existing ``_dq_errors`` column is
+    # replaced, as the pandas engine does.
+    columns = [
+        row[0] for row in con.execute(describe).fetchall() if row[0] != "_dq_errors"
+    ]
+    cols = [exp.column(c, quoted=True) for c in columns]
+    row_id = exp.column(_ROW_ID)
+
+    # Number the input rows before any rule window runs, so the output can be
+    # returned in input order.
+    numbered = exp.select(*cols).from_(source)
+    numbered.set(
+        "expressions",
+        [
+            *cols,
+            sqlglot.parse_one(f"row_number() OVER () - 1 AS {_ROW_ID}", read="duckdb"),
+        ],
+    )
 
     if structs:
         errors = exp.func(
@@ -274,17 +300,20 @@ def _bifurcate(
                 colon=True,
             ),
         )
-        inner = exp.select(star, *fail_selects).from_(source)
-        flags = [exp.column(f"__sumeh_fail_{i}") for i in range(len(structs))]
-        query = exp.select(
-            exp.Star(**{"except": flags}), exp.alias_(errors, "_dq_errors")
-        ).from_(inner.subquery())
+        inner = exp.select(*cols, row_id, *fail_selects).from_(numbered.subquery())
+        query = exp.select(*cols, row_id, exp.alias_(errors, "_dq_errors")).from_(
+            inner.subquery()
+        )
     else:
         empty = sqlglot.parse_one(f"CAST([] AS {_ERROR_STRUCT_TYPE}[])", read="duckdb")
-        query = exp.select(star, exp.alias_(empty, "_dq_errors")).from_(source)
-    sql = query.sql(dialect="duckdb")
+        query = exp.select(*cols, row_id, exp.alias_(empty, "_dq_errors")).from_(
+            numbered.subquery()
+        )
+    sql = query.order_by(row_id).sql(dialect="duckdb")
 
-    validated = con.execute(sql).df()
+    validated = con.execute(sql).df().drop(columns=_ROW_ID)
+    if index is not None and len(index) == len(validated):
+        validated.index = index
     validated["_dq_errors"] = [
         [dict(e) for e in errs] if errs is not None else []
         for errs in validated["_dq_errors"]
