@@ -103,6 +103,32 @@ def test_date_rules_never_use_a_raising_cast(dialect, check):
 
 
 @pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize(
+    "check", ["is_in", "is_contained_in", "not_in", "not_contained_in"]
+)
+def test_membership_lists_never_contain_null(dialect, check):
+    sql = _sql(_rule("s", check, ["a", None, "b"]), dialect)
+    assert "NULL IN" not in sql
+    assert not re.search(r"IN \([^)]*NULL", sql)
+    assert "'a'" in sql and "'b'" in sql
+
+
+@pytest.mark.parametrize("dialect", ALL)
+@pytest.mark.parametrize("value", [[], [None]])
+def test_empty_membership_list_never_emits_empty_in(dialect, value):
+    for check in ("is_in", "not_in"):
+        sql = _sql(_rule("s", check, value), dialect)
+        assert not re.search(r"IN\s*\(\s*\)", sql)
+        sqlglot.parse_one(sql, read=dialect)
+
+
+@pytest.mark.parametrize("dialect", ALL)
+def test_scalar_membership_value_is_rejected(dialect):
+    with pytest.raises(ValueError, match="list of values"):
+        _sql(_rule("s", "is_in", "a,b"), dialect)
+
+
+@pytest.mark.parametrize("dialect", ALL)
 def test_has_std_is_sample_estimator(dialect):
     sql = _sql(_rule("x", "has_std", 1), dialect)
     assert "STDDEV_SAMP(x)" in sql
@@ -111,7 +137,9 @@ def test_has_std_is_sample_estimator(dialect):
 
 
 def test_snowflake_row_fail_condition_is_adapted():
-    cond = row_fail_condition(_rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake")
+    cond = row_fail_condition(
+        _rule("dt", "validate_date_format", "%Y-%m-%d"), "snowflake"
+    )
     assert "TRY_TO_DATE" in cond.sql(dialect="snowflake")
 
 

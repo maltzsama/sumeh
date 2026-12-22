@@ -352,6 +352,8 @@ class MembershipAnalyzer(RowAnalyzer):
         _require_columns(df, field)
         if not isinstance(allowed_values, list):
             raise ValueError("Membership requires list of values")
+        # NULL in an IN list turns every non-match into NULL (neither pass nor fail).
+        allowed_values = [v for v in allowed_values if v is not None]
 
         if rule.check_type in ["is_contained_in", "is_in"]:
             fail = ~F.col(field).isin(allowed_values)

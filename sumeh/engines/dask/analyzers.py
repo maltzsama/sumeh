@@ -156,6 +156,9 @@ class MembershipAnalyzer:
         values = rule.value
         check = rule.check_type
 
+        if not isinstance(values, list):
+            raise ValueError("Membership check requires list of values")
+
         # isin is supported natively in Dask
         if check in ["is_contained_in", "is_in"]:
             fail_mask = ~col.isin(values)

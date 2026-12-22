@@ -290,10 +290,19 @@ class MembershipAnalyzer(RowAnalyzer):
         if isinstance(field, list):
             field = field[0]
         col = _to_col(field)
-        values = [exp.convert(v) for v in rule.value]
+        if not isinstance(rule.value, list):
+            raise ValueError("Membership check requires list of values")
+        # NULL never belongs in an IN list: ``x NOT IN (..., NULL)`` is never
+        # true. Missing values are already ignored by the null guard.
+        values = [exp.convert(v) for v in rule.value if v is not None]
 
-        if rule.check_type in ("is_contained_in", "is_in"):
-            cond: exp.Expression = exp.In(this=col, expressions=values)
+        positive = rule.check_type in ("is_contained_in", "is_in")
+        cond: exp.Expression
+        if not values:
+            # ``IN ()`` is invalid on several dialects: nothing is a member.
+            cond = exp.false() if positive else exp.true()
+        elif positive:
+            cond = exp.In(this=col, expressions=values)
         else:
             cond = exp.Not(this=exp.In(this=col, expressions=values))
 
@@ -439,11 +448,11 @@ def date_row_condition(rule: RuleDefinition) -> exp.Expression:
     elif check == "is_on_weekend":
         cmp = exp.GTE(this=_weekday(day), expression=_number(5))
     elif check in WEEKDAY_NUMBERS:
-        cmp = exp.EQ(
-            this=_weekday(day), expression=_number(WEEKDAY_NUMBERS[check])
-        )
+        cmp = exp.EQ(this=_weekday(day), expression=_number(WEEKDAY_NUMBERS[check]))
     else:
-        raise NotImplementedError(f"Date analyzer: check_type '{check}' not implemented")
+        raise NotImplementedError(
+            f"Date analyzer: check_type '{check}' not implemented"
+        )
 
     is_date = exp.Not(this=exp.Is(this=day.copy(), expression=exp.Null()))
     return _ignore_null(exp.And(this=is_date, expression=exp.paren(cmp)), col)
@@ -499,9 +508,7 @@ def format_pass_condition(col: exp.Expression, fmt: DateFormat) -> exp.Expressio
     valid = checks[0]
     for check in checks[1:]:
         valid = exp.And(this=valid, expression=check)
-    matches = exp.RegexpLike(
-        this=text.copy(), expression=exp.Literal.string(fmt.regex)
-    )
+    matches = exp.RegexpLike(this=text.copy(), expression=exp.Literal.string(fmt.regex))
     return exp.Case(ifs=[exp.If(this=matches, true=valid)])
 
 
@@ -532,7 +539,9 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
             field = field[0]
         col = _to_col(field)
         if not is_iso_format(rule.value):
-            return _ignore_null(format_pass_condition(col, parse_format(rule.value)), col)
+            return _ignore_null(
+                format_pass_condition(col, parse_format(rule.value)), col
+            )
         try_cast = exp.TryCast(this=col.copy(), to=exp.DataType.build("date"))
         is_null = exp.Is(this=try_cast, expression=exp.Null())
         return _ignore_null(exp.Not(this=is_null), col)

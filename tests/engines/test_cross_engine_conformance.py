@@ -31,6 +31,12 @@ CASES = {
     "has_pattern_s_caret_a": ("has_pattern", "s", "^a", 2 / 6, {2, 4, 5, 6}),
     "is_in_s": ("is_in", "s", ["abc", "ABC"], 3 / 6, {2, 5, 6}),
     "not_in_s": ("not_in", "s", ["abc"], 5 / 6, {1}),
+    "is_in_s_with_none": ("is_in", "s", ["abc", None], 2 / 6, {2, 4, 5, 6}),
+    "not_in_s_with_none": ("not_in", "s", ["abc", None], 5 / 6, {1}),
+    "not_in_s_only_none": ("not_in", "s", [None], 1.0, set()),
+    "is_in_s_only_none": ("is_in", "s", [None], 1 / 6, {1, 2, 4, 5, 6}),
+    "is_in_s_empty": ("is_in", "s", [], 1 / 6, {1, 2, 4, 5, 6}),
+    "not_in_s_empty": ("not_in", "s", [], 1.0, set()),
     "is_legit_s": ("is_legit", "s", None, 4 / 6, {3, 5}),
     "is_unique_k2": ("is_unique", "k2", None, 3 / 6, {1, 2, 3}),
     "is_unique_k": ("is_unique", "k", None, 4 / 6, {1, 2}),
@@ -143,6 +149,26 @@ def _check(report, bad, name):
         assert _failing_ids(bad, name) == failing
     elif bad is not None:
         assert (bad.count() if hasattr(bad, "toPandas") else len(bad)) == 0
+
+
+@pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb", "dask"])
+@pytest.mark.parametrize(
+    "check", ["is_in", "is_contained_in", "not_in", "not_contained_in"]
+)
+def test_scalar_membership_value_is_an_error(engine, check):
+    runner = {
+        "pandas": _run_pandas,
+        "polars": _run_polars,
+        "duckdb": _run_duckdb,
+        "dask": _run_dask,
+    }[engine]
+    rule = RuleDefinition(
+        id="m", field="s", check_type=check, value="abc,xbz", threshold=1.0
+    )
+    report, _ = runner(rule)
+    (result,) = report.results
+    assert result.status == ValidationStatus.ERROR
+    assert "list of values" in str(result.message)
 
 
 @pytest.mark.parametrize("engine", ["pandas", "polars", "duckdb", "dask"])
