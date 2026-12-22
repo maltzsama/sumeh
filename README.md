@@ -775,14 +775,32 @@ report = pandas.validate(df, [RuleDefinition(field="email", check_type="is_compl
 
 exporter = OpenMetadataExport(table_fqn="iceberg.bronze.stg_transactions")
 
-# Validation payloads
-payload = exporter.validation(report)
-payload["definitions"]  # list of CreateTestCaseRequest dicts
+# Validation payloads. Pass the rules too: the report does not carry rule
+# values, so checks with parameters (is_between, is_contained_in, has_mean...)
+# take theirs from the RuleDefinition matched by rule_id.
+rules = [RuleDefinition(field="email", check_type="is_complete")]
+payload = exporter.validation(report, rules=rules)
+payload["definitions"]  # list of CreateTestCaseRequest dicts (with parameterValues)
 payload["results"]      # list of TestCaseResult dicts
+payload["unsupported"]  # rules with no equivalent OpenMetadata test (not exported)
 
 # Profiling payload
 profile_payload = exporter.profile(DataProfiler.profile(df, pandas))
 ```
+
+Test case names are `sumeh_` plus the sanitised rule id, so rules that differ only in
+value or threshold never collide. Each check is mapped to the OpenMetadata built-in test
+with the same semantics (for example `is_between` to `columnValuesToBeBetween` with
+`minValue`/`maxValue`, `has_mean` to `columnValueMeanToBeBetween`). A check with no
+faithful equivalent (strict comparisons, patterns, date checks, multi-column checks...) or
+whose parameters are unknown (no matching rule in `rules=`) is never exported as a wrong
+test: it is skipped from definitions and results and listed in `payload["unsupported"]`
+as `{rule_id, check_type, field, reason}`. Pass `strict=True` to raise a `ValueError`
+instead.
+
+> **Upgrading:** test case names changed from `sumeh_<check>_<field>` to the rule-id based
+> name, so test cases created by an older version stay in OpenMetadata as orphans; delete
+> them there.
 
 Sending the payloads is up to you:
 
