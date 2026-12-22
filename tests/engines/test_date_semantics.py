@@ -147,10 +147,14 @@ def _run(engine, kind, rule, spark):
         if kind == "string":
             col = pl.Series("d", STRINGS, dtype=pl.Utf8)
         elif kind == "date":
-            col = pl.Series("d", [v.date() if v else None for v in TYPED], dtype=pl.Date)
+            col = pl.Series(
+                "d", [v.date() if v else None for v in TYPED], dtype=pl.Date
+            )
         else:
             tz = "UTC" if kind == "utc" else None
-            col = pl.Series("d", TYPED, dtype=pl.Datetime("us")).dt.replace_time_zone(tz)
+            col = pl.Series("d", TYPED, dtype=pl.Datetime("us")).dt.replace_time_zone(
+                tz
+            )
         df = pl.DataFrame({"id": IDS}).with_columns(col)
         report = validate(df, [rule])
         return report, report.split()[1]
@@ -253,7 +257,9 @@ def test_invalid_rule_value_is_an_error_pyspark(check, value, spark):
 
 
 def _check_invalid_rule_value(engine, check, value, spark):
-    rule = RuleDefinition(id="r", field="d", check_type=check, value=value, threshold=1.0)
+    rule = RuleDefinition(
+        id="r", field="d", check_type=check, value=value, threshold=1.0
+    )
     report, _ = _run(engine, "string", rule, spark)
     (result,) = report.results
     assert result.status == ValidationStatus.ERROR
@@ -287,7 +293,9 @@ def test_clock_default_and_freezing():
         ("2024-06-15T23:30:00+0530", dt.date(2024, 6, 15)),
         (dt.date(2024, 6, 15), dt.date(2024, 6, 15)),
         (
-            dt.datetime(2024, 6, 15, 23, 30, tzinfo=dt.timezone(dt.timedelta(hours=-3))),
+            dt.datetime(
+                2024, 6, 15, 23, 30, tzinfo=dt.timezone(dt.timedelta(hours=-3))
+            ),
             dt.date(2024, 6, 15),
         ),
     ],
@@ -297,8 +305,125 @@ def test_parse_iso_date_accepts(value, expected):
 
 
 @pytest.mark.parametrize(
-    "value", ["garbage", "2024-13-01", "2024-02-30", "15/06/2024", "2024-6-5", "", 20240615, None]
+    "value",
+    [
+        "garbage",
+        "2024-13-01",
+        "2024-02-30",
+        "15/06/2024",
+        "2024-6-5",
+        "",
+        20240615,
+        None,
+    ],
 )
 def test_parse_iso_date_rejects(value):
     with pytest.raises(ValueError, match="Invalid date"):
         parse_iso_date(value)
+
+
+# --- dates outside the datetime64[ns] range, date32 columns (#70) ---------------
+
+WIDE_STRINGS = ["9999-12-31", "0001-01-01", "1600-01-01", "2024-06-14", None]
+WIDE_DATES = [dt.date.fromisoformat(v) if v else None for v in WIDE_STRINGS]
+WIDE_KINDS = ["string", "date_object", "datetime_object", "date32"]
+WIDE_CASES = {
+    "is_past_date": ("is_past_date", None),
+    "is_future_date": ("is_future_date", None),
+    "is_date_after": ("is_date_after", "1600-06-01"),
+    "is_date_before": ("is_date_before", "1600-06-01"),
+    "is_date_between": ("is_date_between", ["0500-01-01", "2000-01-01"]),
+    "is_on_weekday": ("is_on_weekday", None),
+    "is_on_saturday": ("is_on_saturday", None),
+    "validate_date_format": ("validate_date_format", "%Y-%m-%d"),
+}
+
+
+def _wide_column(kind):
+    if kind == "string":
+        return pd.Series(WIDE_STRINGS, dtype="object")
+    if kind == "date_object":
+        return pd.Series(WIDE_DATES, dtype="object")
+    if kind == "datetime_object":
+        return pd.Series(
+            [
+                dt.datetime(v.year, v.month, v.day, 13) if v else None
+                for v in WIDE_DATES
+            ],
+            dtype="object",
+        )
+    pytest.importorskip("pyarrow")
+    return pd.Series(WIDE_DATES, dtype="date32[pyarrow]")
+
+
+def _wide_pass_rate(engine, pdf, rule):
+    if engine == "pandas":
+        from sumeh.engines.pandas import validate
+
+        report = validate(pdf, [rule])
+    elif engine == "dask":
+        dd = pytest.importorskip("dask.dataframe")
+        from sumeh.engines.dask import validate
+
+        report = validate(dd.from_pandas(pdf, npartitions=2), [rule])
+    elif engine == "ray":
+        from sumeh.engines.ray import validate
+
+        report = validate(_MockDataset(pdf), [rule])
+    elif engine == "polars":
+        pl = pytest.importorskip("polars")
+        from sumeh.engines.polars import validate
+
+        report = validate(pl.from_pandas(pdf), [rule])
+    else:
+        pytest.importorskip("duckdb")
+        from sumeh.engines.duckdb.engine import validate
+
+        report = validate(pdf, [rule], bifurcate=True)
+    result = report.results[0]
+    assert result.status != ValidationStatus.ERROR, result.message
+    return result.pass_rate
+
+
+@pytest.mark.parametrize("kind", WIDE_KINDS)
+@pytest.mark.parametrize("name", list(WIDE_CASES))
+def test_dates_outside_nanosecond_range_match_polars_and_duckdb(name, kind):
+    check, value = WIDE_CASES[name]
+    rule = RuleDefinition(
+        id=name, field="d", check_type=check, value=value, threshold=1.0
+    )
+    pdf = pd.DataFrame({"d": _wide_column(kind)})
+    reference = _wide_pass_rate("polars", pdf, rule)
+    assert reference == _wide_pass_rate("duckdb", pdf, rule)
+    engines = (
+        ("pandas", "dask")
+        if check == "validate_date_format"
+        else ("pandas", "dask", "ray")
+    )
+    for engine in engines:  # ray does not advertise validate_date_format
+        assert _wide_pass_rate(engine, pdf, rule) == reference, engine
+
+
+@pytest.mark.parametrize("engine", ["pandas", "dask", "ray"])
+def test_dates_outside_nanosecond_range_expected_rates(engine):
+    pdf = pd.DataFrame({"d": _wide_column("string")})
+    future = RuleDefinition(
+        id="f", field="d", check_type="is_future_date", threshold=1.0
+    )
+    past = RuleDefinition(id="p", field="d", check_type="is_past_date", threshold=1.0)
+    # 5 rows, one NULL (passes): only 9999-12-31 is in the future.
+    assert _wide_pass_rate(engine, pdf, future) == 0.4
+    assert _wide_pass_rate(engine, pdf, past) == 0.8
+
+
+@pytest.mark.parametrize("engine", ["pandas", "dask", "ray"])
+def test_date32_and_arrow_timestamp_columns_do_not_error(engine):
+    pa = pytest.importorskip("pyarrow")
+    stamp = pd.Series(
+        [dt.datetime(2024, 1, 1, 22), None, dt.datetime(2099, 1, 1)],
+        dtype=pd.ArrowDtype(pa.timestamp("us", "UTC")),
+    )
+    rule = RuleDefinition(id="p", field="d", check_type="is_past_date", threshold=1.0)
+    assert _wide_pass_rate(engine, pd.DataFrame({"d": stamp}), rule) == pytest.approx(
+        2 / 3
+    )

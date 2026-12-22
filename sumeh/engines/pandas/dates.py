@@ -11,6 +11,7 @@ import datetime
 import math
 from typing import Any, Tuple
 
+import numpy as np
 import pandas as pd
 
 from sumeh.core.logic.date_format import is_iso_format, parse_format, text_of
@@ -22,31 +23,49 @@ from sumeh.core.logic.dates import (
 )
 
 
+_NAT = np.datetime64("NaT", "s")
+
+
 def _scalar_day(value: Any) -> Tuple[Any, bool]:
-    """Return ``(Timestamp | NaT, invalid)`` for one non-vectorized value."""
+    """Return ``(datetime64[s] | NaT, invalid)`` for one non-vectorized value."""
     if value is None or value is pd.NA or value is pd.NaT:
-        return pd.NaT, False
+        return _NAT, False
     if isinstance(value, float) and math.isnan(value):
-        return pd.NaT, False
+        return _NAT, False
     try:
-        return pd.Timestamp(parse_iso_date(value)), False
-    except ValueError:  # includes out-of-bounds timestamps
-        return pd.NaT, True
+        return np.datetime64(parse_iso_date(value), "s"), False
+    except ValueError:
+        return _NAT, True
+
+
+def _bound(day: datetime.date) -> np.datetime64:
+    """A rule date as a second-resolution value, comparable with the days."""
+    return np.datetime64(day, "s")
 
 
 def calendar_days(series: pd.Series) -> Tuple[pd.Series, pd.Series]:
     """
-    Return ``(days, invalid)``: midnight-normalized naive timestamps (NaT where
-    the value is missing or invalid) and the mask of non-null invalid values.
+    Return ``(days, invalid)``: midnight-normalized naive ``datetime64[s]``
+    values (NaT where the value is missing or invalid) and the mask of
+    non-null invalid values.
+
+    Second resolution keeps every date from 0001-01-01 to 9999-12-31
+    representable; ``datetime64[ns]`` only covers 1677-2262.
     """
     if pd.api.types.is_datetime64_any_dtype(series.dtype):
         days = series
-        if getattr(series.dt, "tz", None) is not None:
+        # ``.dt.tz`` only exists on tz-aware datetimes and arrow timestamps; a
+        # date32[pyarrow] column has none.
+        arrow_type = getattr(series.dtype, "pyarrow_dtype", None)
+        if isinstance(series.dtype, pd.DatetimeTZDtype) or (
+            arrow_type is not None and getattr(arrow_type, "tz", None)
+        ):
             days = series.dt.tz_localize(None)  # keep the wall-clock reading
-        return days.dt.normalize(), pd.Series(False, index=series.index)
+        days = days.astype("datetime64[s]").dt.normalize()
+        return days, pd.Series(False, index=series.index)
     parsed = [_scalar_day(v) for v in series.tolist()]
     days = pd.Series(
-        [p[0] for p in parsed], index=series.index, dtype="datetime64[ns]"
+        np.array([p[0] for p in parsed], dtype="datetime64[s]"), index=series.index
     )
     invalid = pd.Series([p[1] for p in parsed], index=series.index, dtype=bool)
     return days, invalid
@@ -58,20 +77,22 @@ def date_fail_mask(
     """Boolean mask of the rows that fail the date rule ``check_type``."""
     bound = parse_rule_dates(check_type, value)  # raises ValueError on bad value
     days, invalid = calendar_days(series)
-    now = pd.Timestamp(today)
+    now = _bound(today)
 
     if check_type in DAYS_BEFORE_TODAY:
-        ok = days == now - pd.Timedelta(days=DAYS_BEFORE_TODAY[check_type])
+        ok = days == _bound(
+            today - datetime.timedelta(days=DAYS_BEFORE_TODAY[check_type])
+        )
     elif check_type == "is_past_date":
         ok = days < now
     elif check_type == "is_future_date":
         ok = days > now
     elif check_type == "is_date_after":
-        ok = days > pd.Timestamp(bound)
+        ok = days > _bound(bound)
     elif check_type == "is_date_before":
-        ok = days < pd.Timestamp(bound)
+        ok = days < _bound(bound)
     elif check_type == "is_date_between":
-        ok = (days >= pd.Timestamp(bound[0])) & (days <= pd.Timestamp(bound[1]))
+        ok = (days >= _bound(bound[0])) & (days <= _bound(bound[1]))
     elif check_type == "is_on_weekday":
         ok = days.dt.day_of_week < 5
     elif check_type == "is_on_weekend":
