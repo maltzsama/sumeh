@@ -57,6 +57,11 @@ ignored `NULL` rows count as passing. On SQL engines, a rule `filter`
 restricts both `pass_rate` and the fail count to the filtered rows. Uniqueness
 is evaluated over the table (or the global filter), and then restricted by the
 rule filter.
+An empty table, or a filter that matches no rows, passes every row-level rule
+(`is_complete` and `are_complete` included): there is no row to fail, and no
+engine divides by a zero row count. `has_sum` of no values (empty or all-`NULL`
+input) is `0`, on every engine; `has_min`, `has_max` and `has_mean` of no
+values stay missing and fail their constraint.
 
 **F2. Dialect constructs.** The SQL compiler builds three constructs
 explicitly per dialect, so the output is valid on the target engine and does
