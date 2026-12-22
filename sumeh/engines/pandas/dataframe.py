@@ -48,9 +48,11 @@ class ValidatedPandasDataFrame:
         if error_column not in self._df.columns:
             raise ValueError(f"Column '{error_column}' not found in DataFrame")
 
-        # Detect rows with errors
-        has_errors = self._df[error_column].apply(
-            lambda x: len(x) > 0 if isinstance(x, list) else False
+        # An empty apply result can be non-boolean and select columns instead of rows.
+        has_errors = (
+            self._df[error_column]
+            .apply(lambda x: len(x) > 0 if isinstance(x, list) else False)
+            .astype(bool)
         )
 
         # Split
