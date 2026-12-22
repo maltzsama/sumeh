@@ -432,3 +432,56 @@ def test_same_bad_rows_across_engines(name, spark):
         "has_pattern": {2, 3},
     }[name]
     assert found == {engine: expected for engine in found}, found
+
+
+# ---------------------------------------------------------------------------
+# Columns, row order and index (DuckDB vs pandas)
+# ---------------------------------------------------------------------------
+
+
+def _ordered_frame() -> pd.DataFrame:
+    return pd.DataFrame(
+        {"k": [3, 2, 2, 5, 1, 9], "x": [-1, 4, 7, -3, 8, 2], "s": list("abcdef")},
+        index=[10, 11, 12, 13, 14, 15],
+    )
+
+
+def _ordered_rules(unique: bool) -> list:
+    rules = [RuleDefinition(field="x", check_type="is_greater_than", value=0)]
+    if unique:
+        rules.append(RuleDefinition(field="k", check_type="is_unique"))
+    return rules
+
+
+@pytest.mark.parametrize("unique", [False, True])
+class TestDuckDBColumnsOrderIndex:
+    def test_matches_pandas(self, unique):
+        frame = _ordered_frame()
+        rules = _ordered_rules(unique)
+        good, bad = duckdb_validate(frame, rules, bifurcate=True).split()
+        p_good, p_bad = pandas_validate(frame, rules).split()
+
+        assert list(good.columns) == ["k", "x", "s"]
+        assert list(bad.columns) == ["k", "x", "s", "_dq_errors"]
+        assert list(good.index) == list(p_good.index)
+        assert list(bad.index) == list(p_bad.index)
+        assert good["k"].tolist() == p_good["k"].tolist()
+        assert bad["k"].tolist() == p_bad["k"].tolist()
+        assert bad["s"].tolist() == p_bad["s"].tolist()
+
+    def test_report_df_has_no_internal_columns(self, unique):
+        report = duckdb_validate(
+            _ordered_frame(), _ordered_rules(unique), bifurcate=True
+        )
+        assert list(report.df.columns) == ["k", "x", "s", "_dq_errors"]
+        assert list(report.df.index) == [10, 11, 12, 13, 14, 15]
+
+    def test_existing_dq_errors_column_is_replaced(self, unique):
+        frame = _ordered_frame()
+        frame["_dq_errors"] = [["stale"]] * len(frame)
+        good, bad = duckdb_validate(
+            frame, _ordered_rules(unique), bifurcate=True
+        ).split()
+        assert list(good.columns) == ["k", "x", "s"]
+        assert list(bad.columns) == ["k", "x", "s", "_dq_errors"]
+        assert all(isinstance(e, dict) for errs in bad["_dq_errors"] for e in errs)
