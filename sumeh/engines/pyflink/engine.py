@@ -6,10 +6,12 @@ Coordinates UDF registration, SQL generation, and validation execution.
 
 from typing import List
 
-from sumeh.core.engine_support import split_skipped
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.pyflink.dataframe import ValidatedFlinkTable
-from sumeh.engines.pyflink.sql_generator import generate_validation_sql
+from sumeh.engines.pyflink.sql_generator import (
+    build_validation_query,
+    warn_unsupported,
+)
 from sumeh.engines.pyflink.udfs import get_all_udfs
 
 
@@ -17,7 +19,7 @@ def register_udfs(table_env):
     """
     Register Sumeh validation UDFs in PyFlink TableEnvironment.
 
-    Must be called before using validate() or get_validation_sql().
+    validate() calls it; call it yourself only to run generated SQL.
 
     Args:
         table_env: PyFlink StreamTableEnvironment
@@ -37,8 +39,9 @@ def register_udfs(table_env):
     # Get all UDFs from udfs.py
     udfs = get_all_udfs()
 
-    # Register each UDF
+    # Register each UDF, replacing the one left by a previous call
     for udf_name, udf_func in udfs.items():
+        table_env.drop_temporary_function(udf_name)
         table_env.create_temporary_function(udf_name, udf_func)
 
 
@@ -55,7 +58,9 @@ def validate(table_env, rules: List[RuleDefinition], table_name: str):
         table_name: Source table name
 
     Returns:
-        ValidatedFlinkTable with .split() method
+        ValidatedFlinkTable with .split() method. Rules that PyFlink cannot run
+        are listed in its ``unsupported_rules`` as (rule, reason) and named in
+        a ``UserWarning``.
 
     Example - Bifurcation:
         >>> result = sumeh_pyflink.validate(t_env, rules, "users")
@@ -70,12 +75,10 @@ def validate(table_env, rules: List[RuleDefinition], table_name: str):
     # Register UDFs
     register_udfs(table_env)
 
-    # Rules with execute=False are never part of the generated query
-    runnable, _ = split_skipped(rules)
-
     # Generate SQL
-    sql = generate_validation_sql(runnable, table_name)
+    sql, unsupported = build_validation_query(rules, table_name)
+    warn_unsupported(unsupported)
 
     # Execute query and wrap
     table = table_env.sql_query(sql)
-    return ValidatedFlinkTable(table)
+    return ValidatedFlinkTable(table, unsupported)

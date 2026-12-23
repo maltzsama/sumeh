@@ -276,7 +276,7 @@ All SQL engines share the `sql_core` compiler. Queries are built as SQLGlot AST 
 Neither engine runs table-level rules (`has_mean`, `has_cardinality`, etc.), which need the full dataset, and neither supports rule `filter`s. Both also lack uniqueness rules, `validate_date_format` and `satisfies`; Ray Data lacks `is_equal_than` and PyFlink lacks `are_complete`.
 
 - **Ray Data** returns a `ValidationReport` with `ERROR` for the rules it cannot run. It has no annotated DataFrame, so `report.df` is `None`.
-- **PyFlink** returns a `ValidatedFlinkTable` (the input table plus a `_dq_errors` column), not a `ValidationReport`. Rules it cannot run are **silently left out** of the query, so check your rule list against this list.
+- **PyFlink** returns a `ValidatedFlinkTable` (the input table plus a `_dq_errors` column), not a `ValidationReport`. Rules it cannot run (including rules with a `filter` or an invalid `value`) are left out of the query: a single `UserWarning` names them, and `result.unsupported_rules` lists them as `(rule, reason)`. `result.split()` returns the rows that passed (without `_dq_errors`) and the rows that failed.
 
 Each engine has its own `validate()` signature, because the data lives in different places:
 
@@ -461,7 +461,7 @@ Rules are `RuleDefinition` dataclasses (`from sumeh.core.rules.rule_definition i
 | `tolerance` | `float \| None` | Table-level rules only: allowed deviation from `value`, relative (`0.1` = ±10%) or absolute when the expected value is `0`. `None` (default) means an exact match. Using `threshold` for this is deprecated. |
 | `execute` | `bool` | `False` skips the rule without removing it; it is reported with status `SKIPPED` |
 | `id` | `str` | Stable rule identifier shown as `rule_id` in results and `_dq_errors`. Derived from the rule content when omitted, so it is never empty. CSV/dict sources may use an `id` or `rule_id` column. |
-| `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter; PyFlink leaves the rule out. |
+| `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter; PyFlink leaves the rule out with a warning. |
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -491,7 +491,7 @@ The behaviour every engine shares (NULL handling in value rules, regex search se
 
 ### Column names
 
-`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list. Two engines are more limited: PySpark returns an `ERROR` for names that contain a dot, and PyFlink supports only plain names (letters, digits and `_`).
+`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list. PySpark is more limited: it returns an `ERROR` for names that contain a dot.
 
 To check something that is not a plain column, such as a field inside a struct, write the condition in SQL with `satisfies`:
 
@@ -1072,6 +1072,9 @@ The SQL cases also apply to the column named in the `value` of `is_equal_than`. 
 | Redirected output of `sumeh sql`, `ddl` and `validate` | Progress text was mixed into stdout; `ddl` had no `;` | Only the SQL or report is on stdout; `ddl` ends statements with `;` | Read progress from stderr |
 | `SQLGenerator` / `sumeh ddl` output | `AUTO_INCREMENT` and other clauses the engine rejects; a generation error returned untranspiled DDL | DDL adapted per dialect (see [DDL Generator](https://github.com/maltzsama/sumeh/blob/main/docs/sumeh/generators.md)); errors are raised | Review DDL you had edited by hand |
 | OpenMetadata export | Checks without an equivalent were exported as not-null tests | They are listed in `unsupported`, and test case names use the rule id | See [OpenMetadata Integration](#openmetadata-integration) |
+| Field names on PyFlink (also the column in `is_equal_than`) | Inserted as SQL, so `a.b` reached a nested field and you could add backticks yourself | One exact column name | Remove your backticks; for a nested field, validate a view that exposes it |
+| Comparison `value` on PyFlink naming a column or holding an expression | Evaluated as SQL | The rule is left out with a `UserWarning` | Use a number (`is_equal_than` compares two columns) |
+| `has_pattern` on PyFlink | Matched only at the start of the text | Matches anywhere, as on the other engines | Start the pattern with `^` |
 
 ### Requirements
 
