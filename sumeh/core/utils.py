@@ -187,7 +187,7 @@ def list_engines_with_capability(capability: str) -> List[str]:
 
     Examples:
         >>> list_engines_with_capability('profiling')
-        ['pandas', 'polars', 'pyspark', 'dask', 'ray', 'duckdb']
+        ['pandas', 'polars', 'pyspark', 'dask', 'duckdb']
     """
     return [eng for eng in _ENGINE_MODULES if has_capability(eng, capability)]
 

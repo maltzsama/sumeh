@@ -129,7 +129,7 @@ def _plan(df: DataFrame, rule: RuleDefinition, target: str) -> _Entry:
 
     skip_reason = rule.get_skip_reason(target, "pyspark")
     if skip_reason:
-        entry.result = _status_result(rule, level, f"Skipped: {skip_reason}")
+        entry.result = _status_result(rule, level, f"Not implemented: {skip_reason}")
         return entry
 
     # Building the expression is per-rule: a rule that cannot be built becomes

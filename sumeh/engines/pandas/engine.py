@@ -218,7 +218,7 @@ def _create_skipped_result(
         check_type=rule.check_type,
         field=field_label(rule.field),
         status=ValidationStatus.ERROR,
-        message=f"Skipped: {reason}",
+        message=f"Not implemented: {reason}",
     )
 
 

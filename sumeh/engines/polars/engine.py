@@ -186,7 +186,7 @@ def _validate_table_level(
                     check_type=rule.check_type,
                     field=field_label(rule.field),
                     status=ValidationStatus.ERROR,
-                    message=f"Skipped: {skip_reason}",
+                    message=f"Not implemented: {skip_reason}",
                 )
             )
             continue

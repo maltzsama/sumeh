@@ -12,7 +12,11 @@ pyspark = pytest.importorskip("pyspark", reason="pyspark not installed")
 
 from pyspark.sql import SparkSession  # noqa: E402
 
+from sumeh.core.clock import frozen_today  # noqa: E402
+from sumeh.core.io import save_data  # noqa: E402
 from sumeh.core.rules.rule_definition import RuleDefinition  # noqa: E402
+from sumeh.core.services.profiler.profiler import DataProfiler  # noqa: E402
+from sumeh.engines import pyspark as sumeh_pyspark  # noqa: E402
 from sumeh.core.models.validation import ValidationStatus  # noqa: E402
 from sumeh.engines.pyspark import validate  # noqa: E402
 
@@ -505,3 +509,158 @@ def test_schema_type_strings_roundtrip(spark):
     }
     report = validate(df, SchemaDef.from_dict(extracted, strict=True))
     assert report.passed, report.to_dict()
+# ---------------------------------------------------------------------------
+# Column names are exact: dots, commas, spaces and backticks
+# ---------------------------------------------------------------------------
+
+_NAMED_SCHEMA = "n int, m int, s string, d string, f string, t date"
+_NAMED_ROWS = [
+    (1, 1, "a", "2025-06-02", "02/06/2025", date(2025, 6, 2)),
+    (1, 2, "a", "2025-06-07", "07/06/2025", date(2025, 6, 7)),
+    (-5, -5, " ", "nope", "nope", None),
+    (None, 3, None, None, None, date(2020, 1, 1)),
+]
+_NAMED_COLUMNS = ["n", "m", "s", "d", "f", "t"]
+_DATE_CHECKS = (
+    ["is_today", "is_yesterday", "is_past_date", "is_future_date"]
+    + [f"is_t_minus_{i}" for i in (1, 2, 3)]
+    + ["is_on_weekday", "is_on_weekend"]
+    + [
+        f"is_on_{day}day"
+        for day in ("mon", "tues", "wednes", "thurs", "fri", "satur", "sun")
+    ]
+)
+
+
+def _rules_on_every_check_type(name):
+    """One or more rules per check type; ``name`` maps a plain column name."""
+
+    def rule(check_type, column, value=None):
+        field = [name(c) for c in column] if isinstance(column, list) else name(column)
+        return RuleDefinition(field=field, check_type=check_type, value=value)
+
+    rules = [
+        rule("is_complete", "n"),
+        rule("are_complete", ["n", "s"]),
+        rule("is_unique", "n"),
+        rule("are_unique", ["n", "s"]),
+        rule("is_primary_key", "n"),
+        rule("is_composite_key", ["n", "s"]),
+        rule("is_equal", "n", 1),
+        rule("is_equal_than", "n", name("m")),
+        rule("is_between", "n", [0, 10]),
+        rule("is_greater_than", "n", 0),
+        rule("is_less_than", "n", 1),
+        rule("is_greater_or_equal_than", "n", 1),
+        rule("is_less_or_equal_than", "n", 0),
+        rule("is_positive", "n"),
+        rule("is_negative", "n"),
+        rule("is_in_millions", "n"),
+        rule("is_in_billions", "n"),
+        rule("is_contained_in", "s", ["a"]),
+        rule("not_contained_in", "s", ["a"]),
+        rule("is_in", "s", ["a"]),
+        rule("not_in", "s", ["a"]),
+        rule("has_pattern", "s", "^a$"),
+        rule("is_legit", "s"),
+        rule("validate_date_format", "d", "%Y-%m-%d"),
+        rule("validate_date_format", "f", "%d/%m/%Y"),
+        rule("is_date_between", "d", ["2025-01-01", "2025-06-03"]),
+        rule("is_date_after", "d", "2025-06-03"),
+        rule("is_date_before", "t", "2025-06-03"),
+        *[rule(check, c) for check in _DATE_CHECKS for c in ("d", "t")],
+        *[
+            rule(f"has_{metric}", "n", 1)
+            for metric in ("min", "max", "sum", "mean", "std", "cardinality", "entropy")
+        ],
+        RuleDefinition(
+            field="*",
+            check_type="validate_schema",
+            value={name("n"): "integer", name("s"): "string"},
+        ),
+    ]
+    return rules
+
+
+def _outcomes(report):
+    return [
+        (r.check_type, r.status, r.actual_value, r.pass_rate) for r in report.results
+    ]
+
+
+def test_column_name_cases_cover_every_check_type():
+    from sumeh.engines.pyspark.registry import list_implemented
+
+    used = {r.check_type for r in _rules_on_every_check_type(str)}
+    # satisfies takes SQL, not a column name
+    assert used == set(list_implemented()) - {"satisfies"}
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    ["{}.v", "a.{}", "{},v", "{} id", "{} ", "{}`v", "`{}`", "{}.`v", "``{}."],
+)
+def test_every_check_type_on_odd_column_names(spark, pattern):
+    plain = spark.createDataFrame(_NAMED_ROWS, _NAMED_SCHEMA)
+    odd = plain.toDF(*[pattern.format(c) for c in _NAMED_COLUMNS])
+
+    with frozen_today(date(2025, 6, 7)):
+        expected = validate(plain, _rules_on_every_check_type(str))
+        actual = validate(odd, _rules_on_every_check_type(pattern.format))
+        assert not expected.errors
+        assert [r.message for r in actual.errors] == []
+        assert _outcomes(actual) == _outcomes(expected)
+
+        # per-row errors and bifurcation flag the same rows
+        good, bad = actual.split()
+        expected_good, expected_bad = expected.split()
+        assert good.columns == odd.columns
+        assert sorted(map(tuple, good.collect()), key=repr) == sorted(
+            map(tuple, expected_good.collect()), key=repr
+        )
+        errors = [[e.check_type for e in row["_dq_errors"]] for row in bad.collect()]
+        expected_errors = [
+            [e.check_type for e in row["_dq_errors"]] for row in expected_bad.collect()
+        ]
+        assert sorted(errors) == sorted(expected_errors)
+
+
+def test_split_by_an_error_column_with_a_dot(spark):
+    from sumeh.engines.pyspark.dataframe import ValidatedSparkDataFrame
+
+    sdf = spark.createDataFrame([(1, ["x"]), (2, [])], ["id", "my.errors"])
+    good, bad = ValidatedSparkDataFrame(sdf).split_by_errors("my.errors")
+    assert [r["id"] for r in good.collect()] == [2]
+    assert [r["id"] for r in bad.collect()] == [1]
+
+
+def test_profiler_on_column_names_with_dots(spark):
+    sdf = spark.createDataFrame([(1, "x"), (3, None)], "`a.b` int, `c``d` string")
+    profiles = DataProfiler.profile(sdf, sumeh_pyspark)["column_profiles"]
+    assert profiles["a.b"]["mean"] == 2.0
+    assert profiles["a.b"]["distinct_count"] == 2
+    assert profiles["c`d"]["null_count"] == 1
+
+
+def test_save_csv_with_an_array_column_named_with_a_dot(spark, tmp_path):
+    sdf = spark.createDataFrame([(["x"],)], "`a.b` array<string>")
+    save_data(sdf, tmp_path / "out.csv", engine="pyspark")
+    saved = spark.read.option("header", True).csv(str(tmp_path / "out.csv"))
+    assert saved.columns == ["a.b"]
+    assert saved.collect()[0][0] == '["x"]'
+
+
+@pytest.mark.parametrize(
+    "check_type,field,expected",
+    [
+        ("is_complete", "n", "1 null value(s) found"),
+        ("are_complete", ["n", "s"], "1 row(s) incomplete"),
+        ("is_unique", "n", "2 duplicate value(s) found"),
+        ("is_primary_key", "n", "3 duplicate value(s) found"),
+        ("is_positive", "n", "1 row(s) failed validation"),
+    ],
+)
+def test_failure_message_reports_the_count(spark, check_type, field, expected):
+    sdf = spark.createDataFrame(_NAMED_ROWS, _NAMED_SCHEMA)
+    report = validate(sdf, [RuleDefinition(field=field, check_type=check_type)])
+    assert report.results[0].message == expected

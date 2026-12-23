@@ -13,6 +13,18 @@ from pyspark.sql import functions as F
 _FAILED = "__sumeh_failed"
 
 
+def column(name: str) -> Column:
+    """
+    Column for the column called exactly ``name``.
+
+    ``F.col`` parses its argument (``a.b`` is the field ``b`` of ``a``); quoting
+    with backticks, inner ones doubled, keeps it one name. Case sensitivity
+    still follows the Spark session.
+    """
+    escaped = name.replace("`", "``")
+    return F.col(f"`{escaped}`")
+
+
 class ValidatedSparkDataFrame:
     """
     Wrapper around PySpark DataFrame with data quality methods.
@@ -65,7 +77,7 @@ class ValidatedSparkDataFrame:
 
         # Detect rows with errors (PySpark-specific)
         # size() returns length of array
-        has_errors = F.size(F.col(error_column)) > 0
+        has_errors = F.size(column(error_column)) > 0
 
         # Split (lazy - no shuffle until write)
         good_df = self._df.filter(~has_errors).drop(error_column)

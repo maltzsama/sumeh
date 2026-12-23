@@ -119,9 +119,11 @@ def _spark_stringify_complex(df: Any) -> Any:
     from pyspark.sql import functions as F
     from pyspark.sql.types import ArrayType, MapType, StructType
 
+    from sumeh.engines.pyspark.dataframe import column
+
     for field in df.schema.fields:
         if isinstance(field.dataType, (ArrayType, MapType, StructType)):
-            df = df.withColumn(field.name, F.to_json(F.col(field.name)))
+            df = df.withColumn(field.name, F.to_json(column(field.name)))
     return df
 
 

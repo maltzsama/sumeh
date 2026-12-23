@@ -133,6 +133,9 @@ def validate(
                     affected_row_ids=[],
                     metadata={"fail_count": fail_count, "total_count": total_rows},
                 )
+                if rule.check_type == "are_complete":
+                    # the key its constraint reads
+                    metric_obj.metadata["incomplete_count"] = fail_count
 
             # Check constraint
             constraint = get_constraint(rule.check_type)
