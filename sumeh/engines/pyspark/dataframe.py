@@ -4,10 +4,13 @@ PySpark DataFrame wrapper with DQ capabilities.
 Wraps pyspark.sql.DataFrame to add split_by_errors() and other DQ methods.
 """
 
-from typing import Tuple
+from typing import Optional, Tuple
 
-from pyspark.sql import DataFrame
+from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
+
+
+_FAILED = "__sumeh_failed"
 
 
 class ValidatedSparkDataFrame:
@@ -22,14 +25,18 @@ class ValidatedSparkDataFrame:
         >>> validated.write.parquet("output.parquet")
     """
 
-    def __init__(self, df: DataFrame):
+    def __init__(self, df: DataFrame, failed: Optional[Column] = None):
         """
         Wrap a PySpark DataFrame.
 
         Args:
             df: PySpark DataFrame (should have _dq_errors column)
+            failed: Never-NULL boolean Column over ``df``, TRUE exactly for the
+                rows whose ``_dq_errors`` is not empty. Lets the split pick rows
+                without building the error array of every row.
         """
         self._df = df
+        self._failed = failed
 
     def split_by_errors(
         self, error_column: str = "_dq_errors"
@@ -47,6 +54,14 @@ class ValidatedSparkDataFrame:
         """
         if error_column not in self._df.columns:
             raise ValueError(f"Column '{error_column}' not found in DataFrame")
+
+        if self._failed is not None and error_column == "_dq_errors":
+            # A column first, a filter later: uniqueness conditions are window
+            # functions, which Spark does not accept inside a filter.
+            flagged = self._df.withColumn(_FAILED, self._failed)
+            good_df = flagged.filter(~F.col(_FAILED)).drop(_FAILED, error_column)
+            bad_df = flagged.filter(F.col(_FAILED)).drop(_FAILED)
+            return good_df, bad_df
 
         # Detect rows with errors (PySpark-specific)
         # size() returns length of array

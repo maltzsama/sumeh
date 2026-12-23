@@ -9,9 +9,11 @@ Every analyzer exposes its metric as Spark aggregate expressions
 function that builds the :class:`MetricResult` from the resulting row
 (``metric_from``). The engine puts the expressions of all rules into ONE
 ``df.agg(...)``, so the input is scanned once however many rules there are.
-The one exception is uniqueness: it needs a ``groupBy`` on the key, so
+There are two exceptions. Uniqueness needs a ``groupBy`` on the key, so
 :class:`UniquenessAnalyzer` computes its metric with one extra job per
-distinct key set (shared by every rule on the same key).
+distinct key set (shared by every rule on the same key). Cardinality
+(:class:`CardinalityAnalyzer`) runs in its own aggregation, shared by every
+``has_cardinality`` rule.
 """
 
 import datetime
@@ -56,9 +58,7 @@ def _missing(df: DataFrame, field: str) -> Column:
     return col.isNull()
 
 
-def _fail_where_present(
-    df: DataFrame, fail_condition: Column, *fields: str
-) -> Column:
+def _fail_where_present(df: DataFrame, fail_condition: Column, *fields: str) -> Column:
     """
     Null-ignoring rule semantics: a row fails only if it violates the rule AND
     none of ``fields`` is missing. Missing values pass; completeness is the
@@ -615,8 +615,6 @@ class AggregationAnalyzer:
             return {"value": F.mean(field)}
         if check_type == "has_std":
             return {"value": F.stddev(field)}
-        if check_type == "has_cardinality":
-            return {"value": F.countDistinct(field)}
         raise ValueError(f"Unknown aggregation: {check_type}")
 
     @staticmethod
@@ -636,6 +634,25 @@ class AggregationAnalyzer:
             },
         )
 
+    @classmethod
+    def analyze(cls, df: DataFrame, rule: RuleDefinition) -> MetricResult:
+        return analyze_one(df, rule, cls)
+
+
+class CardinalityAnalyzer(AggregationAnalyzer):
+    """
+    Distinct count, kept out of the combined ``df.agg`` (``is_distinct``).
+
+    Spark plans an aggregation that contains a distinct count in several
+    stages, and every other aggregate of the same ``df.agg`` goes through them:
+    one cardinality rule slows down all the value rules. The engine runs all
+    distinct counts in a second aggregation that reads only their columns.
+    """
+
+    is_distinct = True
+
     @staticmethod
-    def analyze(df: DataFrame, rule: RuleDefinition) -> MetricResult:
-        return analyze_one(df, rule, AggregationAnalyzer)
+    def aggregates(df: DataFrame, rule: RuleDefinition) -> Dict[str, Column]:
+        field = str(rule.field)
+        _require_columns(df, field)
+        return {"value": F.countDistinct(field)}
