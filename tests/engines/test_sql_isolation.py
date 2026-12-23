@@ -4,11 +4,13 @@ Failure isolation for SQL engines (#29) and crashed-run reporting (#12).
 DuckDB is exercised for real; warehouse engines run against fake clients.
 """
 
+from types import SimpleNamespace
+
 import duckdb
 import pandas as pd
 import pytest
 
-from sql_fakes import ENGINES, FakeDB, run_engine
+from sql_fakes import ENGINES, FakeBQClient, FakeDB, run_engine
 from sumeh.core.models.validation import ValidationStatus
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.engines.duckdb.engine import validate as duckdb_validate
@@ -158,3 +160,28 @@ def test_warehouse_table_access_failure_is_crashed_run(module):
     assert report.error_message
     assert report.pass_rate == 0.0
     assert not report.ok
+
+
+@pytest.mark.parametrize("check", ["has_min", "has_max", "has_sum"])
+def test_athena_null_aggregate_is_not_zero(check):
+    rule = RuleDefinition(field="x", check_type=check, value=0)
+    _, report = run_engine("athena", [rule], FakeDB(rows=3, pass_value=None))
+    result = report.results[0]
+    assert result.actual_value is None
+    assert result.status == ValidationStatus.FAIL
+
+
+def test_athena_null_pass_rate_on_empty_table():
+    rule = RuleDefinition(field="x", check_type="is_complete")
+    _, report = run_engine("athena", [rule], FakeDB(rows=0, pass_value=None))
+    assert report.results[0].status == ValidationStatus.PASS
+
+
+def test_bigquery_counts_view_when_metadata_has_no_row_count(monkeypatch):
+    monkeypatch.setattr(
+        FakeBQClient, "get_table", lambda self, table_id: SimpleNamespace(num_rows=None)
+    )
+    rule = RuleDefinition(field="x", check_type="is_complete")
+    _, report = run_engine("bigquery", [rule], FakeDB(rows=8, pass_value=0.75))
+    assert report.total_rows == 8
+    assert report.results[0].status == ValidationStatus.FAIL

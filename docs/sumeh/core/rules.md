@@ -27,6 +27,8 @@ The same holds for the column named in the `value` of `is_equal_than`.
   stay unquoted and follow the case folding of the warehouse. On Snowflake
   `email` therefore means `EMAIL`; reach a column created as `"email"` through
   `satisfies` or a view.
+- Reserved words are quoted, so on Snowflake they are case-sensitive: write
+  `order` for a column created as `"order"` and `ORDER` for `"ORDER"`.
 - `a.b` does not reach a struct field or a qualified column. Use `satisfies`
   (`a.b IS NOT NULL`) or a view.
 - Known limits: PySpark returns an `ERROR` for a name that contains a dot, and
