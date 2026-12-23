@@ -206,6 +206,15 @@ class TestRuleDefinitionValueParsing:
 
 
 class TestRuleDefinitionFromDict:
+    def test_comma_separated_field_is_a_list_of_columns(self):
+        rule = RuleDefinition.from_dict({"field": "a,b", "check_type": "are_complete"})
+        assert rule.field == ["a", "b"]
+
+    @pytest.mark.parametrize("name", ["a,b", "x ", " y", "'q'", "[z]"])
+    def test_one_item_list_keeps_the_exact_column_name(self, name):
+        rule = RuleDefinition.from_dict({"field": [name], "check_type": "is_complete"})
+        assert rule.field == name
+
     @pytest.mark.parametrize(
         "value, expected",
         [
