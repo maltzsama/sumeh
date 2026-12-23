@@ -9,6 +9,7 @@ Covers:
 import datetime as dt
 import decimal
 import json
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
@@ -744,3 +745,37 @@ def test_categorical_with_non_string_categories_is_a_string():
     df = pd.DataFrame({"c": pd.Categorical([1, 2])})
     assert validate(df, SchemaDef.from_dict({"c": "category"})).passed
     assert extract_schema(df) == {"c": {"type": "string"}}
+
+
+@pytest.mark.parametrize(
+    "contract, message",
+    [
+        ({"require_comment": True}, "Missing required column comment."),
+        ({"expected_comment": "Name"}, "Comment mismatch. Expected: 'Name'"),
+    ],
+)
+def test_column_comment_contract(contract, message):
+    df = pd.DataFrame({"name": ["a"]})
+    schema = SchemaDef.from_dict({"name": {"type": "string", **contract}})
+    assert validate(df, schema).metadata_errors == {"name": message}
+
+
+def test_spark_array_of_structs_is_validated(monkeypatch):
+    # PySpark itself is not needed to read the schema
+    monkeypatch.setattr(
+        "sumeh.core.services.schema.validator.require_capability",
+        lambda *args, **kwargs: None,
+    )
+
+    def dtype(simple, **attrs):
+        return SimpleNamespace(simpleString=lambda: simple, **attrs)
+
+    def field(name, data_type):
+        return SimpleNamespace(name=name, dataType=data_type, nullable=True)
+
+    struct = dtype("struct<a:int>", fields=[field("a", dtype("int"))])
+    items = field("items", dtype("array<struct<a:int>>", elementType=struct))
+    df = SimpleNamespace(schema=SimpleNamespace(fields=[items]))
+    contract = {"items": {"type": "array", "fields": {"a": "string"}}}
+    report = validate(df, SchemaDef.from_dict(contract))
+    assert report.type_errors == {"items.a": "Expected string, got integer (int)"}

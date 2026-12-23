@@ -376,3 +376,9 @@ def test_profile_sets_sampled_when_rows_were_dropped(rows, fraction, expected_ro
     stats = DataProfiler.profile(frame, engine, sample_size=fraction)["table_stats"]
     assert stats["total_rows"] == expected_rows
     assert stats["sampled"] is sampled
+
+
+def test_non_numeric_completeness_counts_every_row_as_null():
+    report = make_report([make_result("is_complete", "age", "n/a")], total_rows=4)
+    output = DataProfiler._format_output(report, {}, 0.0)
+    assert output["column_profiles"]["age"]["null_count"] == 4

@@ -324,32 +324,50 @@ class RuleDefinition:
             return RuleDefinition._parse_value_list(value_input)
 
         if isinstance(value_input, str):
-            value_str = value_input.strip()
-
-            # Handle list notation
-            if value_str.startswith("[") and value_str.endswith("]"):
-                try:
-                    result = ast.literal_eval(value_str)
-                    if isinstance(result, list):
-                        return RuleDefinition._parse_value_list(result)
-                except (ValueError, SyntaxError):
-                    inner = value_str[1:-1].strip()
-                    if inner:
-                        items = [item.strip(" \"'") for item in inner.split(",")]
-                        return RuleDefinition._parse_value_list(items)
-
-            # Try date parsing
-            try:
-                if re.match(r"^\d{4}-\d{2}-\d{2}$", value_str):
-                    return datetime.strptime(value_str, "%Y-%m-%d").date()
-                elif re.match(r"^\d{2}/\d{2}/\d{4}$", value_str):
-                    return datetime.strptime(value_str, "%d/%m/%Y").date()
-            except ValueError:
-                pass
-
-            return RuleDefinition._parse_number(value_str)
+            return RuleDefinition._parse_value_text(value_input.strip())
 
         return value_input
+
+    @staticmethod
+    def _parse_value_text(value_str: str) -> Any:
+        """Parse a stripped string: list notation, date, number or plain text."""
+        # Handle list notation
+        if value_str.startswith("[") and value_str.endswith("]"):
+            items = RuleDefinition._parse_bracketed_value(value_str)
+            if items is not None:
+                return items
+
+        parsed_date = RuleDefinition._parse_date(value_str)
+        if parsed_date is not None:
+            return parsed_date
+
+        return RuleDefinition._parse_number(value_str)
+
+    @staticmethod
+    def _parse_bracketed_value(value_str: str) -> Optional[List[Any]]:
+        """Parse ``[a, b]``, with or without quotes; None if it is not a list."""
+        try:
+            result = ast.literal_eval(value_str)
+            if isinstance(result, list):
+                return RuleDefinition._parse_value_list(result)
+        except (ValueError, SyntaxError):
+            inner = value_str[1:-1].strip()
+            if inner:
+                items = [item.strip(" \"'") for item in inner.split(",")]
+                return RuleDefinition._parse_value_list(items)
+        return None
+
+    @staticmethod
+    def _parse_date(value_str: str) -> Optional[date]:
+        """Parse ``YYYY-MM-DD`` or ``DD/MM/YYYY``; None if it is not a date."""
+        try:
+            if re.match(r"^\d{4}-\d{2}-\d{2}$", value_str):
+                return datetime.strptime(value_str, "%Y-%m-%d").date()
+            elif re.match(r"^\d{2}/\d{2}/\d{4}$", value_str):
+                return datetime.strptime(value_str, "%d/%m/%Y").date()
+        except ValueError:
+            pass
+        return None
 
     @staticmethod
     def _parse_number(value_str: str) -> int | float | str:

@@ -121,9 +121,7 @@ def _validate_recursive(
     Returns:
         SchemaReport with validation results
     """
-    missing_cols = []
-    type_errors = {}
-    metadata_errors = {}
+    report = SchemaReport(passed=True)
 
     for col_def in expected_cols:
         full_path = f"{parent_path}.{col_def.name}" if parent_path else col_def.name
@@ -132,72 +130,100 @@ def _validate_recursive(
         # Missing column check
         if not actual:
             if not col_def.is_optional:
-                missing_cols.append(full_path)
+                report.missing_cols.append(full_path)
             continue
 
-        # Type validation
-        canon_expected = _to_canonical_type(col_def.expected_type)
-        canon_actual = _to_canonical_type(actual["raw_type"])
+        _check_column(col_def, actual, full_path, report)
 
-        if canon_expected != "unknown" and canon_expected != canon_actual:
-            type_errors[full_path] = (
-                f"Expected {canon_expected}, got {canon_actual} ({actual['raw_type']})"
-            )
-            continue
-
-        # Array element type validation
-        if col_def.element_type and actual.get("element_type"):
-            expected_elem = _to_canonical_type(col_def.element_type)
-            actual_elem = _to_canonical_type(actual["element_type"])
-            if expected_elem != actual_elem:
-                type_errors[full_path] = (
-                    f"Array element type mismatch: expected {expected_elem}, "
-                    f"got {actual_elem}"
-                )
-
-        # Metadata validation
-        actual_comment = actual.get("comment", "").strip()
-        if col_def.require_comment and not actual_comment:
-            metadata_errors[full_path] = "Missing required column comment."
-        if col_def.expected_comment and col_def.expected_comment != actual_comment:
-            metadata_errors[full_path] = (
-                f"Comment mismatch. Expected: '{col_def.expected_comment}'"
-            )
-
-        # Nullability validation
-        actual_nullable = actual.get("nullable", True)
-        if col_def.nullable is False and actual_nullable is True:
-            type_errors[full_path] = (
-                "Schema violation: Contract requires NOT NULL, "
-                "but source column allows nulls."
-            )
-
-        # Recursive validation for nested structures
-        if col_def.fields:
-            if "nested_fields" in actual:
-                child_report = _validate_recursive(
-                    expected_cols=col_def.fields,
-                    actual_cols=actual["nested_fields"],
-                    parent_path=full_path,
-                )
-                missing_cols.extend(child_report.missing_cols)
-                type_errors.update(child_report.type_errors)
-                metadata_errors.update(child_report.metadata_errors)
-            elif full_path not in type_errors:
-                type_errors[full_path] = (
-                    f"Cannot check the nested 'fields' of this contract: column type "
-                    f"'{actual['raw_type']}' has no nested schema that sumeh can read "
-                    f"(only Polars and Spark structs, or lists of them). Remove "
-                    f"'fields' to check the column type alone."
-                )
-
-    passed = not (missing_cols or type_errors or metadata_errors)
-    return SchemaReport(
-        passed=passed,
-        missing_cols=missing_cols,
-        type_errors=type_errors,
-        metadata_errors=metadata_errors,
+    report.passed = not (
+        report.missing_cols or report.type_errors or report.metadata_errors
     )
+    return report
+
+
+def _check_column(
+    col_def: ColumnDef, actual: dict, full_path: str, report: SchemaReport
+) -> None:
+    """Add to ``report`` the errors of a column that is present."""
+    # Type validation
+    type_error = _type_error(col_def, actual)
+    if type_error:
+        report.type_errors[full_path] = type_error
+        return
+
+    # Array element type validation
+    element_error = _element_type_error(col_def, actual)
+    if element_error:
+        report.type_errors[full_path] = element_error
+
+    # Metadata validation
+    comment_error = _comment_error(col_def, actual.get("comment", "").strip())
+    if comment_error:
+        report.metadata_errors[full_path] = comment_error
+
+    # Nullability validation
+    actual_nullable = actual.get("nullable", True)
+    if col_def.nullable is False and actual_nullable is True:
+        report.type_errors[full_path] = (
+            "Schema violation: Contract requires NOT NULL, "
+            "but source column allows nulls."
+        )
+
+    # Recursive validation for nested structures
+    if col_def.fields:
+        _check_nested(col_def.fields, actual, full_path, report)
+
+
+def _type_error(col_def: ColumnDef, actual: dict) -> Optional[str]:
+    """Message for a column whose type is not the expected one."""
+    canon_expected = _to_canonical_type(col_def.expected_type)
+    canon_actual = _to_canonical_type(actual["raw_type"])
+
+    if canon_expected != "unknown" and canon_expected != canon_actual:
+        return f"Expected {canon_expected}, got {canon_actual} ({actual['raw_type']})"
+    return None
+
+
+def _element_type_error(col_def: ColumnDef, actual: dict) -> Optional[str]:
+    """Message for an array whose element type is not the expected one."""
+    if not (col_def.element_type and actual.get("element_type")):
+        return None
+    expected_elem = _to_canonical_type(col_def.element_type)
+    actual_elem = _to_canonical_type(actual["element_type"])
+    if expected_elem == actual_elem:
+        return None
+    return f"Array element type mismatch: expected {expected_elem}, got {actual_elem}"
+
+
+def _comment_error(col_def: ColumnDef, actual_comment: str) -> Optional[str]:
+    """Message for a column comment that breaks the contract."""
+    if col_def.expected_comment and col_def.expected_comment != actual_comment:
+        return f"Comment mismatch. Expected: '{col_def.expected_comment}'"
+    if col_def.require_comment and not actual_comment:
+        return "Missing required column comment."
+    return None
+
+
+def _check_nested(
+    fields: List[ColumnDef], actual: dict, full_path: str, report: SchemaReport
+) -> None:
+    """Validate the nested ``fields`` of a column against its nested schema."""
+    if "nested_fields" in actual:
+        child_report = _validate_recursive(
+            expected_cols=fields,
+            actual_cols=actual["nested_fields"],
+            parent_path=full_path,
+        )
+        report.missing_cols.extend(child_report.missing_cols)
+        report.type_errors.update(child_report.type_errors)
+        report.metadata_errors.update(child_report.metadata_errors)
+    elif full_path not in report.type_errors:
+        report.type_errors[full_path] = (
+            f"Cannot check the nested 'fields' of this contract: column type "
+            f"'{actual['raw_type']}' has no nested schema that sumeh can read "
+            f"(only Polars and Spark structs, or lists of them). Remove "
+            f"'fields' to check the column type alone."
+        )
 
 
 def _to_canonical_type(raw_type: str) -> str:
@@ -391,6 +417,30 @@ def _get_spark_fields(obj: Any) -> Optional[List[Any]]:
     return None
 
 
+def _extract_spark_field_data(field: Any) -> Dict[str, Any]:
+    """Build actual schema metadata for a Spark StructField."""
+    dtype = field.dataType
+    field_data: Dict[str, Any] = {
+        "raw_type": dtype.simpleString(),
+        "comment": (
+            field.metadata.get("comment", "") if hasattr(field, "metadata") else ""
+        ),
+        "nullable": field.nullable,
+    }
+
+    # Extract array element type
+    if hasattr(dtype, "elementType"):
+        field_data["element_type"] = dtype.elementType.simpleString()
+
+    # Extract nested struct fields
+    if hasattr(dtype, "fields"):
+        field_data["nested_fields"] = _extract_actual_schema(dtype)
+    elif hasattr(dtype, "elementType") and hasattr(dtype.elementType, "fields"):
+        field_data["nested_fields"] = _extract_actual_schema(dtype.elementType)
+
+    return field_data
+
+
 def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
     """
     Extract schema from DataFrame object.
@@ -406,8 +456,6 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
     Raises:
         TypeError: If object type is not supported
     """
-    extracted = {}
-
     # Dict (for testing/mocking)
     if isinstance(obj, dict):
         return {
@@ -418,38 +466,11 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
     # PySpark DataFrame or StructType
     spark_fields = _get_spark_fields(obj)
     if spark_fields is not None:
-        for field in spark_fields:
-            field_data = {
-                "raw_type": field.dataType.simpleString(),
-                "comment": (
-                    field.metadata.get("comment", "")
-                    if hasattr(field, "metadata")
-                    else ""
-                ),
-                "nullable": field.nullable,
-            }
-
-            # Extract array element type
-            if hasattr(field.dataType, "elementType"):
-                field_data["element_type"] = field.dataType.elementType.simpleString()
-
-            # Extract nested struct fields
-            dtype = field.dataType
-            if hasattr(dtype, "fields"):
-                field_data["nested_fields"] = _extract_actual_schema(dtype)
-            elif hasattr(dtype, "elementType") and hasattr(dtype.elementType, "fields"):
-                field_data["nested_fields"] = _extract_actual_schema(dtype.elementType)
-
-            extracted[field.name] = field_data
-
-        return extracted
+        return {f.name: _extract_spark_field_data(f) for f in spark_fields}
 
     # Pandas / Polars / Dask DataFrame
     if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
-        for col in obj.columns:
-            extracted[str(col)] = _extract_df_field_data(obj[col].dtype)
-
-        return extracted
+        return {str(c): _extract_df_field_data(obj[c].dtype) for c in obj.columns}
 
     # Unsupported type
     supported_types = (

@@ -417,3 +417,18 @@ class TestRuleDefinitionTolerance:
             field="x", check_type="has_mean", value=1, tolerance=float("nan")
         )
         assert rule.tolerance is None
+
+
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("31/01/2024", date(2024, 1, 31)),
+        ("2023-02-29", "2023-02-29"),
+        ("[1],[2]", "[1],[2]"),
+        ("[]x]", ["]x"]),
+        ({"a": 1}, {"a": 1}),
+    ],
+)
+def test_value_parsing_fallbacks(raw, expected):
+    rule = {"field": "a", "check_type": "is_contained_in", "value": raw}
+    assert RuleDefinition.from_dict(rule).value == expected

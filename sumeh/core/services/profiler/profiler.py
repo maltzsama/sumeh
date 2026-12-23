@@ -128,26 +128,13 @@ class DataProfiler:
 
             # Safe null_count calculation
             if metric == "is_complete" and (report.total_rows or 0) > 0:
-                try:
-                    # Handle potential None from Spark/Ray
-                    rate = float(val) if val is not None else 0.0
-                    column_profiles[col]["null_count"] = round(
-                        report.total_rows * (1 - rate)
-                    )
-                except (TypeError, ValueError):
-                    column_profiles[col]["null_count"] = report.total_rows
+                column_profiles[col]["null_count"] = DataProfiler._null_count(
+                    report.total_rows, val
+                )
 
         # Calculate derived metrics (e.g., Uniqueness)
         for stats in column_profiles.values():
-            if "distinct_count" in stats and "row_count" in stats:
-                # Defensive check: Ensure no division by zero or NoneType operations
-                distinct = stats.get("distinct_count") or 0
-                total = stats.get("row_count") or 0
-
-                if total > 0:
-                    stats["uniqueness"] = round(float(distinct) / total, 4)
-                else:
-                    stats["uniqueness"] = 0.0
+            DataProfiler._add_uniqueness(stats)
 
         execution_time_ms = round((time.time() - start_time) * 1000, 2)
 
@@ -160,6 +147,30 @@ class DataProfiler:
             },
             "column_profiles": column_profiles,
         }
+
+    @staticmethod
+    def _null_count(total_rows: int, completeness: Any) -> int:
+        """Missing values of a column, from its ``is_complete`` rate."""
+        try:
+            # Handle potential None from Spark/Ray
+            rate = float(completeness) if completeness is not None else 0.0
+            return round(total_rows * (1 - rate))
+        except (TypeError, ValueError):
+            return total_rows
+
+    @staticmethod
+    def _add_uniqueness(stats: Dict[str, Any]) -> None:
+        """Add the distinct fraction to the profile of a column."""
+        if "distinct_count" not in stats or "row_count" not in stats:
+            return
+        # Defensive check: Ensure no division by zero or NoneType operations
+        distinct = stats.get("distinct_count") or 0
+        total = stats.get("row_count") or 0
+
+        if total > 0:
+            stats["uniqueness"] = round(float(distinct) / total, 4)
+        else:
+            stats["uniqueness"] = 0.0
 
     @staticmethod
     def _sample_df(df: Any, fraction: float) -> Any:
