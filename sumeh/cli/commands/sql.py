@@ -1,5 +1,6 @@
 """SQL command - Generate SQL validation query."""
 
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -8,7 +9,7 @@ from rich import print as rprint
 from rich.console import Console
 from rich.syntax import Syntax
 
-console = Console()
+console = Console(stderr=True)
 
 
 def sql(
@@ -27,8 +28,13 @@ def sql(
         sumeh sql rules.csv -t users -d snowflake -o validation.sql
     """
     try:
+        from sqlglot import Dialect
+
         from sumeh.config.csv import load_rules_csv
         from sumeh.engines.sql_core.compiler import compile_rules_to_sql
+
+        # Check the dialect before the table parser can mask it as a bad name.
+        Dialect.get_or_raise(dialect)
 
         # Load rules
         console.print(f"📋 Loading rules: [cyan]{rules_file}[/cyan]")
@@ -43,10 +49,12 @@ def sql(
         if output:
             output.write_text(sql_query)
             console.print(f"💾 Saved: [cyan]{output}[/cyan]")
+        elif sys.stdout.isatty():
+            console.print("\n[bold]Generated SQL:[/bold]\n")
+            rprint(Syntax(sql_query, "sql", theme="monokai"))
         else:
-            rprint("\n[bold]Generated SQL:[/bold]\n")
-            syntax = Syntax(sql_query, "sql", theme="monokai")
-            console.print(syntax)
+            # rich would wrap and pad the lines of a redirected query.
+            print(sql_query)
 
     except Exception as e:
         console.print(f"[red]❌ Error: {e}[/red]")
