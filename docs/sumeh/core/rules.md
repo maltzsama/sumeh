@@ -15,6 +15,17 @@ checked by a cross-engine conformance test.
 `are_unique` on `["k", "s"]`) every engine reports the comma-joined column
 names, `"k,s"`, in both `ValidationResult.field` and `_dq_errors[].field`.
 
+**Column names.** `field` is the exact name of one column, never a SQL
+expression: `a.b`, `a,b`, `x ` (trailing space), `'q'` and `[z]` are valid names.
+The SQL engines quote such names as one identifier; plain names (letters,
+digits, `_` and `$`, not starting with a digit or `$`) stay unquoted and follow
+the case folding of the warehouse. Do not quote the name yourself, and do not
+use `a.b` to reach a struct field or a qualified column. A string written as a
+bracketed list with a comma, `"[a, b]"`, is a list of columns.
+`RuleDefinition.from_dict` is more lenient for compatibility: it also splits
+`"a,b"` into two columns and strips outer quotes, brackets and spaces. Pass a
+one-item list, `{"field": ["a,b"]}`, to name such a column there.
+
 **A. Missing values in value rules are ignored.** `NULL`, `None`, `NaN`,
 `pd.NA` and `NaT` make the row pass for: `is_equal`, `is_greater_than`,
 `is_less_than`, `is_greater_or_equal_than`, `is_less_or_equal_than`,

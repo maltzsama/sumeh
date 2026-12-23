@@ -375,7 +375,7 @@ def test_csv_errors_name_file_and_line(tmp_path):
         load_rules_csv(path)
 
 
-@pytest.mark.parametrize("backend", ["pandas", "polars"])
+@pytest.mark.parametrize("backend", ["pandas", "polars", "duckdb"])
 def test_csv_column_names_follow_dataframe_labels(tmp_path, backend):
     import importlib
 

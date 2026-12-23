@@ -6,6 +6,7 @@ Achieves parity with Pandas engine features (Dates, Patterns, Multi-field).
 """
 
 import datetime
+import re
 from typing import Optional, cast
 
 import sqlglot
@@ -27,10 +28,24 @@ from sumeh.engines.sql_core.dialects import USER_SQL_META, _int_part, calendar_c
 # ============================================================================
 
 
+#: Plain names are rendered unquoted, so the warehouse folds their case.
+#: Unicode-aware, unlike sqlglot's own ASCII-only check, because quoting
+#: ``área`` would make it case-sensitive on Snowflake.
+_PLAIN_NAME = re.compile(r"[^\W\d][\w$]*")
+
+
 def _to_col(field: str) -> exp.Column:
-    """Safely converts string field to Column expression."""
-    # sqlglot 30 widens the return type (Column | Dot); a plain name is a Column
-    return cast(exp.Column, exp.to_column(field))
+    """
+    Converts a field name to a Column expression.
+
+    The field is one opaque column name, never a SQL expression: names with
+    ``.``, ``;``, quotes, spaces or parentheses are quoted as a single
+    identifier instead of being parsed (``exp.to_column`` would split ``a.b``
+    into table and column, or splice ``(SELECT 1)`` into the query). Plain names
+    stay unquoted, so they keep the case folding of the warehouse.
+    """
+    quoted = _PLAIN_NAME.fullmatch(field) is None
+    return exp.Column(this=exp.to_identifier(field, quoted=quoted))
 
 
 def _pass_rate(condition: exp.Expression) -> exp.Expression:
