@@ -366,7 +366,8 @@ class TestNaming:
             ]
         )
         names = [d["name"] for d in payload["definitions"]]
-        assert len(names) == 2 and len(set(names)) == 2
+        assert len(names) == 2
+        assert len(set(names)) == 2
 
     def test_name_is_sanitised_rule_id_with_prefix(self):
         rule, result = rule_and_result("is_between", value=[0, 10])
@@ -422,12 +423,14 @@ class TestEntityLinks:
         res = make_result("are_unique", ["a", "b"], rule_id=rule.id)
         name = OpenMetadataExport(TABLE_FQN)._test_name(res)
         assert NAME_RE.match(name)
-        assert "[" not in name and "'" not in name
+        assert "[" not in name
+        assert "'" not in name
 
     def test_multi_column_rule_is_not_exported_with_a_list_repr(self):
         rule, res = rule_and_result("is_complete", field=["a", "b"])
         payload = export([(rule, res)])
-        assert payload["definitions"] == [] and payload["results"] == []
+        assert payload["definitions"] == []
+        assert payload["results"] == []
         assert payload["unsupported"][0]["field"] == ["a", "b"]
 
 
@@ -612,7 +615,8 @@ class TestUnsupported:
     def test_parametrised_check_without_rules_is_unsupported(self):
         _, res = rule_and_result("is_between", value=[1, 9])
         payload = OpenMetadataExport(TABLE_FQN).validation(make_report([res]))
-        assert payload["definitions"] == [] and payload["results"] == []
+        assert payload["definitions"] == []
+        assert payload["results"] == []
         assert "rules=" in payload["unsupported"][0]["reason"]
 
     def test_non_numeric_bounds_are_unsupported(self):

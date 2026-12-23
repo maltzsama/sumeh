@@ -329,7 +329,7 @@ def sumeh_check_date_weekday(value):
         return None
     try:
         val_date = value.date() if hasattr(value, "date") else value
-        if val_date.weekday() >= 5:  # 5=Sat, 6=Sun
+        if val_date.weekday() >= 5:  # Saturday or Sunday
             return "not_weekday"
     except Exception:
         return "invalid_date"
@@ -344,7 +344,7 @@ def sumeh_check_date_weekend(value):
         return None
     try:
         val_date = value.date() if hasattr(value, "date") else value
-        if val_date.weekday() < 5:  # 0-4 = Mon-Fri
+        if val_date.weekday() < 5:  # Monday to Friday
             return "not_weekend"
     except Exception:
         return "invalid_date"

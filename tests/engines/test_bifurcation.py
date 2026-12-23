@@ -46,7 +46,8 @@ def test_split_empty_batch(engine):
 
     good, bad = report.split()
 
-    assert good.empty and bad.empty
+    assert good.empty
+    assert bad.empty
     assert list(good.columns) == ["x"]
     assert list(bad.columns) == ["x", "_dq_errors"]
 
@@ -167,7 +168,8 @@ class TestDuckDBBifurcation:
             df, [RuleDefinition(field="x", check_type="is_positive")], bifurcate=True
         )
         good, bad = report.split()
-        assert len(good) == 3 and len(bad) == 0
+        assert len(good) == 3
+        assert len(bad) == 0
         assert list(report.df["_dq_errors"]) == [[], [], []]
 
     def test_passing_rule_does_not_flag_rows(self):

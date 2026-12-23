@@ -204,13 +204,9 @@ def _check_validate_calls(block: Block) -> int:
         signature = inspect.signature(module.validate)
         args = [None] * len(node.args)
         kwargs = {kw.arg: None for kw in node.keywords if kw.arg}
-        try:
-            signature.bind(*args, **kwargs)
-        except TypeError as exc:
-            pytest.fail(
-                f"{block.id}: {engine}.validate{signature} does not accept the "
-                f"documented call: {exc}"
-            )
+        # shown by pytest only on failure, next to the TypeError from bind
+        print(f"{block.id}: checking {engine}.validate{signature}")
+        signature.bind(*args, **kwargs)
         checked += 1
     return checked
 

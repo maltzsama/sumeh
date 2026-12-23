@@ -114,7 +114,9 @@ def apply_filter(
     """
     if isinstance(expression, exp.AggFunc):
         return _restrict(cast(exp.Expression, expression), condition, dialect)
-    for node in list(expression.find_all(exp.AggFunc)):
+    # Snapshot first: the loop rewrites the tree that find_all walks
+    aggregates = list(expression.find_all(exp.AggFunc))
+    for node in aggregates:
         node.replace(_restrict(cast(exp.Expression, node.copy()), condition, dialect))
     return expression
 

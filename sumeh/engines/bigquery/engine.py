@@ -74,7 +74,10 @@ def validate(
     if total_rows is None:
         try:
             total_rows_job = client.query(count_sql)
-            total_rows = list(total_rows_job.result())[0][0]
+            first_row = next(iter(total_rows_job.result()), None)
+            if first_row is None:
+                raise ValueError("the row count query returned no rows")
+            total_rows = first_row[0]
         except Exception as e:
             return ValidationReport(
                 results=[],

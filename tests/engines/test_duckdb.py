@@ -57,7 +57,9 @@ class TestCompletenessAnalyzerSQL:
     def test_sql_is_a_pass_rate_without_division(self):
         rule = RuleDefinition(field="email", check_type="is_complete")
         sql = sql_str(CompletenessAnalyzer.analyze(rule)).upper()
-        assert "AVG" in sql and "IS NULL" in sql and "/" not in sql
+        assert "AVG" in sql
+        assert "IS NULL" in sql
+        assert "/" not in sql
 
     def test_sql_contains_field(self):
         rule = RuleDefinition(field="email", check_type="is_complete")

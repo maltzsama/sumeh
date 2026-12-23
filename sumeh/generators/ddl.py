@@ -12,6 +12,12 @@ from sqlglot import exp
 
 from sumeh.engines.sql_core.identifiers import table_expr
 
+# Column definitions shared by the config tables.
+_SHORT_TEXT_REQUIRED = "VARCHAR(50) NOT NULL"
+_NAME_REQUIRED = "VARCHAR(255) NOT NULL"
+_NAME_OPTIONAL = "VARCHAR(255)"
+_LABEL_REQUIRED = "VARCHAR(100) NOT NULL"
+
 
 class SQLGenerator:
     """Generates DDL statements for sumeh tables using SQLGlot."""
@@ -19,20 +25,20 @@ class SQLGenerator:
     TABLE_SCHEMAS = {
         "rules": {
             "id": "INT PRIMARY KEY AUTO_INCREMENT",
-            "environment": "VARCHAR(50) NOT NULL",
-            "source_type": "VARCHAR(50) NOT NULL",
-            "database_name": "VARCHAR(255) NOT NULL",
-            "catalog_name": "VARCHAR(255)",
-            "schema_name": "VARCHAR(255)",
-            "table_name": "VARCHAR(255) NOT NULL",
-            "field": "VARCHAR(255) NOT NULL",
-            "level": "VARCHAR(100) NOT NULL",
-            "category": "VARCHAR(100) NOT NULL",
-            "check_type": "VARCHAR(100) NOT NULL",
+            "environment": _SHORT_TEXT_REQUIRED,
+            "source_type": _SHORT_TEXT_REQUIRED,
+            "database_name": _NAME_REQUIRED,
+            "catalog_name": _NAME_OPTIONAL,
+            "schema_name": _NAME_OPTIONAL,
+            "table_name": _NAME_REQUIRED,
+            "field": _NAME_REQUIRED,
+            "level": _LABEL_REQUIRED,
+            "category": _LABEL_REQUIRED,
+            "check_type": _LABEL_REQUIRED,
             "value": "TEXT",
             "threshold": "FLOAT DEFAULT 1.0",
             "tolerance": "FLOAT",
-            "rule_id": "VARCHAR(255)",
+            "rule_id": _NAME_OPTIONAL,
             "filter": "TEXT",
             "execute": "BOOLEAN DEFAULT TRUE",
             "created_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
@@ -40,14 +46,14 @@ class SQLGenerator:
         },
         "schema_registry": {
             "id": "INT PRIMARY KEY AUTO_INCREMENT",
-            "environment": "VARCHAR(50) NOT NULL",
-            "source_type": "VARCHAR(50) NOT NULL",
-            "database_name": "VARCHAR(255) NOT NULL",
-            "catalog_name": "VARCHAR(255)",
-            "schema_name": "VARCHAR(255)",
-            "table_name": "VARCHAR(255) NOT NULL",
-            "field": "VARCHAR(255) NOT NULL",
-            "data_type": "VARCHAR(100) NOT NULL",
+            "environment": _SHORT_TEXT_REQUIRED,
+            "source_type": _SHORT_TEXT_REQUIRED,
+            "database_name": _NAME_REQUIRED,
+            "catalog_name": _NAME_OPTIONAL,
+            "schema_name": _NAME_OPTIONAL,
+            "table_name": _NAME_REQUIRED,
+            "field": _NAME_REQUIRED,
+            "data_type": _LABEL_REQUIRED,
             "nullable": "BOOLEAN DEFAULT TRUE",
             "max_length": "INT",
             "comment": "TEXT",

@@ -141,7 +141,8 @@ def test_membership_lists_never_contain_null(dialect, check):
     sql = _sql(_rule("s", check, ["a", None, "b"]), dialect)
     assert "NULL IN" not in sql
     assert not re.search(r"IN \([^)]*NULL", sql)
-    assert "'a'" in sql and "'b'" in sql
+    assert "'a'" in sql
+    assert "'b'" in sql
 
 
 @pytest.mark.parametrize("dialect", ALL)
@@ -155,8 +156,9 @@ def test_empty_membership_list_never_emits_empty_in(dialect, value):
 
 @pytest.mark.parametrize("dialect", ALL)
 def test_scalar_membership_value_is_rejected(dialect):
+    rule = _rule("s", "is_in", "a,b")
     with pytest.raises(ValueError, match="list of values"):
-        _sql(_rule("s", "is_in", "a,b"), dialect)
+        _sql(rule, dialect)
 
 
 @pytest.mark.parametrize("dialect", ALL)
@@ -346,8 +348,9 @@ def test_custom_date_format_has_no_cast_outside_the_regex_guard(dialect):
 
 
 def test_unsupported_date_format_is_a_configuration_error():
+    rule = _rule("dt", "validate_date_format", "%d %b %Y")
     with pytest.raises(ValueError, match="Unsupported directive %b"):
-        row_fail_condition(_rule("dt", "validate_date_format", "%d %b %Y"), "duckdb")
+        row_fail_condition(rule, "duckdb")
 
 
 @pytest.mark.parametrize("dialect", ALL)
@@ -388,7 +391,8 @@ def test_completeness_and_sum_on_no_matching_rows_in_duckdb():
     ]
     sql, _ = compile_rules_to_sql(rules, "orders", "duckdb")
     row = _run(sql, "duckdb")[0]
-    assert row[0] is None and row[1] is None  # no rows: resolved as "empty passes"
+    assert row[0] is None  # no rows: resolved as "empty passes"
+    assert row[1] is None
     assert row[2] == 0
 
 

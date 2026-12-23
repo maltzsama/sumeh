@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime
 from enum import Enum
-from typing import Optional, Any, List, Union
+from typing import Optional, Any, List
 
 from sumeh.core import clock
 
@@ -55,7 +55,7 @@ class ValidationResult:
     level: ValidationLevel = ValidationLevel.ROW
     category: str = "unknown"
     check_type: str = ""
-    field: Union[str, List[str]] = ""
+    field: str | List[str] = ""
 
     # Validation result
     status: ValidationStatus = ValidationStatus.ERROR

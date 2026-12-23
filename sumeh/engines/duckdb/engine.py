@@ -5,7 +5,7 @@ No file reading magic. User must provide loaded object or table name.
 
 import time
 from datetime import datetime, timezone
-from typing import List, Union, Any, Optional, cast
+from typing import List, Any, Optional, cast
 
 import duckdb
 import pandas as pd
@@ -65,7 +65,7 @@ def _object_name(table_name: str) -> str:
 
 
 def validate(
-    df: Union[Any, str, duckdb.DuckDBPyRelation],
+    df: Any | str | duckdb.DuckDBPyRelation,
     rules: List[RuleDefinition],
     connection: Optional[duckdb.DuckDBPyConnection] = None,
     baseline_provider=None,

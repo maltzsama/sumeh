@@ -5,10 +5,82 @@ Supports: CSV, Parquet, JSON, Excel
 """
 
 from pathlib import Path
-from typing import Union, Any
+from typing import Any
+
+_PARQUET_SUFFIXES = (".parquet", ".pq")
+_JSON_SUFFIX = ".json"
+_JSON_LINES_SUFFIXES = (".jsonl", ".ndjson")
+_JSON_SUFFIXES = (_JSON_SUFFIX, *_JSON_LINES_SUFFIXES)
+_EXCEL_SUFFIXES = (".xlsx", ".xls")
 
 
-def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
+def _load_pandas(filepath: Path, suffix: str) -> Any:
+    import pandas as pd
+
+    if suffix == ".csv":
+        return pd.read_csv(filepath)
+    if suffix in _PARQUET_SUFFIXES:
+        return pd.read_parquet(filepath)
+    if suffix in _JSON_SUFFIXES:
+        return pd.read_json(filepath, lines=(suffix in _JSON_LINES_SUFFIXES))
+    if suffix in _EXCEL_SUFFIXES:
+        return pd.read_excel(filepath)
+    raise ValueError(f"Unsupported file type: {suffix}")
+
+
+def _load_polars(filepath: Path, suffix: str) -> Any:
+    import polars as pl
+
+    if suffix == ".csv":
+        return pl.read_csv(filepath)
+    if suffix in _PARQUET_SUFFIXES:
+        return pl.read_parquet(filepath)
+    if suffix == _JSON_SUFFIX:
+        return pl.read_json(filepath)
+    if suffix in _JSON_LINES_SUFFIXES:
+        return pl.read_ndjson(filepath)
+    if suffix in _EXCEL_SUFFIXES:
+        return pl.read_excel(filepath)
+    raise ValueError(f"Unsupported file type: {suffix}")
+
+
+def _load_dask(filepath: Path, suffix: str) -> Any:
+    import dask.dataframe as dd
+
+    if suffix == ".csv":
+        return dd.read_csv(filepath)
+    if suffix in _PARQUET_SUFFIXES:
+        return dd.read_parquet(filepath)
+    if suffix in _JSON_SUFFIXES:
+        return dd.read_json(filepath, lines=(suffix != _JSON_SUFFIX))
+    raise ValueError(f"Dask doesn't support {suffix}")
+
+
+def _load_pyspark(filepath: Path, suffix: str) -> Any:
+    spark = _get_spark()
+
+    if suffix == ".csv":
+        return spark.read.csv(str(filepath), header=True, inferSchema=True)
+    if suffix in _PARQUET_SUFFIXES:
+        return spark.read.parquet(str(filepath))
+    if suffix == _JSON_SUFFIX:
+        return spark.read.option("multiLine", True).json(str(filepath))
+    if suffix in _JSON_LINES_SUFFIXES:
+        return spark.read.json(str(filepath))
+    raise ValueError(f"PySpark doesn't support {suffix}")
+
+
+# DuckDB queries a pandas DataFrame in-process
+_LOADERS = {
+    "pandas": _load_pandas,
+    "duckdb": _load_pandas,
+    "polars": _load_polars,
+    "dask": _load_dask,
+    "pyspark": _load_pyspark,
+}
+
+
+def load_data(filepath: str | Path, engine: str = "pandas") -> Any:
     """
     Load data file into DataFrame.
 
@@ -35,71 +107,10 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
     if not filepath.exists():
         raise FileNotFoundError(f"File not found: {filepath}")
 
-    # Determine file type
-    suffix = filepath.suffix.lower()
-
-    if engine == "duckdb":
-        engine = "pandas"
-
-    # Load based on engine
-    if engine == "pandas":
-        import pandas as pd
-
-        if suffix == ".csv":
-            return pd.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
-            return pd.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return pd.read_json(filepath, lines=(suffix in [".jsonl", ".ndjson"]))
-        elif suffix in [".xlsx", ".xls"]:
-            return pd.read_excel(filepath)
-        else:
-            raise ValueError(f"Unsupported file type: {suffix}")
-
-    elif engine == "polars":
-        import polars as pl
-
-        if suffix == ".csv":
-            return pl.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
-            return pl.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            if suffix == ".json":
-                return pl.read_json(filepath)
-            return pl.read_ndjson(filepath)
-        elif suffix in [".xlsx", ".xls"]:
-            return pl.read_excel(filepath)
-        else:
-            raise ValueError(f"Unsupported file type: {suffix}")
-
-    elif engine == "dask":
-        import dask.dataframe as dd
-
-        if suffix == ".csv":
-            return dd.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
-            return dd.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return dd.read_json(filepath, lines=(suffix != ".json"))
-        else:
-            raise ValueError(f"Dask doesn't support {suffix}")
-
-    elif engine == "pyspark":
-        spark = _get_spark()
-
-        if suffix == ".csv":
-            return spark.read.csv(str(filepath), header=True, inferSchema=True)
-        elif suffix in [".parquet", ".pq"]:
-            return spark.read.parquet(str(filepath))
-        elif suffix == ".json":
-            return spark.read.option("multiLine", True).json(str(filepath))
-        elif suffix in [".jsonl", ".ndjson"]:
-            return spark.read.json(str(filepath))
-        else:
-            raise ValueError(f"PySpark doesn't support {suffix}")
-
-    else:
+    loader = _LOADERS.get(engine)
+    if loader is None:
         raise ValueError(f"Unknown engine: {engine}")
+    return loader(filepath, filepath.suffix.lower())
 
 
 def _get_spark():
@@ -127,7 +138,69 @@ def _spark_stringify_complex(df: Any) -> Any:
     return df
 
 
-def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
+def _save_pandas(df: Any, filepath: Path, suffix: str) -> None:
+    if suffix == ".csv":
+        df.to_csv(filepath, index=False)
+    elif suffix in _PARQUET_SUFFIXES:
+        df.to_parquet(filepath, index=False)
+    elif suffix == _JSON_SUFFIX:
+        df.to_json(filepath, orient="records")
+    elif suffix in _JSON_LINES_SUFFIXES:
+        df.to_json(filepath, orient="records", lines=True)
+    elif suffix in _EXCEL_SUFFIXES:
+        df.to_excel(filepath, index=False)
+    else:
+        raise ValueError(f"Unsupported file type for pandas: {suffix}")
+
+
+def _save_polars(df: Any, filepath: Path, suffix: str) -> None:
+    if suffix == ".csv":
+        df.write_csv(filepath)
+    elif suffix in _PARQUET_SUFFIXES:
+        df.write_parquet(filepath)
+    elif suffix == _JSON_SUFFIX:
+        df.write_json(filepath)
+    elif suffix in _JSON_LINES_SUFFIXES:
+        df.write_ndjson(filepath)
+    elif suffix in _EXCEL_SUFFIXES:
+        df.write_excel(filepath)
+    else:
+        raise ValueError(f"Unsupported file type for polars: {suffix}")
+
+
+def _save_dask(df: Any, filepath: Path, suffix: str) -> None:
+    if suffix == ".csv":
+        df.to_csv(filepath, index=False, single_file=True)
+    elif suffix in _PARQUET_SUFFIXES:
+        df.to_parquet(filepath)
+    else:
+        raise ValueError(f"Dask doesn't support saving {suffix}")
+
+
+def _save_pyspark(df: Any, filepath: Path, suffix: str) -> None:
+    target = str(filepath)
+    if suffix == ".csv":
+        _spark_stringify_complex(df).write.mode("overwrite").option("header", True).csv(
+            target
+        )
+    elif suffix in _PARQUET_SUFFIXES:
+        df.write.mode("overwrite").parquet(target)
+    elif suffix in _JSON_SUFFIXES:
+        df.write.mode("overwrite").json(target)
+    else:
+        raise ValueError(f"PySpark doesn't support saving {suffix}")
+
+
+_SAVERS = {
+    "pandas": _save_pandas,
+    "duckdb": _save_pandas,
+    "polars": _save_polars,
+    "dask": _save_dask,
+    "pyspark": _save_pyspark,
+}
+
+
+def save_data(df: Any, filepath: str | Path, engine: str = "pandas"):
     """
     Save DataFrame to file.
 
@@ -137,59 +210,7 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
         engine: DataFrame engine
     """
     filepath = Path(filepath)
-    suffix = filepath.suffix.lower()
-
-    if engine == "duckdb":
-        engine = "pandas"
-
-    if engine == "pandas":
-        if suffix == ".csv":
-            df.to_csv(filepath, index=False)
-        elif suffix in [".parquet", ".pq"]:
-            df.to_parquet(filepath, index=False)
-        elif suffix == ".json":
-            df.to_json(filepath, orient="records")
-        elif suffix in [".jsonl", ".ndjson"]:
-            df.to_json(filepath, orient="records", lines=True)
-        elif suffix in [".xlsx", ".xls"]:
-            df.to_excel(filepath, index=False)
-        else:
-            raise ValueError(f"Unsupported file type for pandas: {suffix}")
-
-    elif engine == "polars":
-        if suffix == ".csv":
-            df.write_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
-            df.write_parquet(filepath)
-        elif suffix == ".json":
-            df.write_json(filepath)
-        elif suffix in [".jsonl", ".ndjson"]:
-            df.write_ndjson(filepath)
-        elif suffix in [".xlsx", ".xls"]:
-            df.write_excel(filepath)
-        else:
-            raise ValueError(f"Unsupported file type for polars: {suffix}")
-
-    elif engine == "dask":
-        if suffix == ".csv":
-            df.to_csv(filepath, index=False, single_file=True)
-        elif suffix in [".parquet", ".pq"]:
-            df.to_parquet(filepath)
-        else:
-            raise ValueError(f"Dask doesn't support saving {suffix}")
-
-    elif engine == "pyspark":
-        target = str(filepath)
-        if suffix == ".csv":
-            _spark_stringify_complex(df).write.mode("overwrite").option(
-                "header", True
-            ).csv(target)
-        elif suffix in [".parquet", ".pq"]:
-            df.write.mode("overwrite").parquet(target)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            df.write.mode("overwrite").json(target)
-        else:
-            raise ValueError(f"PySpark doesn't support saving {suffix}")
-
-    else:
+    saver = _SAVERS.get(engine)
+    if saver is None:
         raise ValueError(f"Unknown engine: {engine}")
+    saver(df, filepath, filepath.suffix.lower())
