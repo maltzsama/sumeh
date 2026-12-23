@@ -47,7 +47,7 @@ CI runs the suite on Python 3.11 to 3.15, runs the PySpark tests on PySpark 3.5 
 
 `ruff format` is only enforced on the files you change; do not reformat unrelated files.
 
-Examples in `README.md` and `docs/quickstart.md` are executed as tests by `tests/docs/test_readme_examples.py`. A `python` block that cannot run in CI (cloud credentials, a cluster, missing files) must be preceded by a `<!-- skip-test: reason -->` line.
+Examples in `README.md`, `docs/quickstart.md`, `docs/sumeh/engines/engines.md` and `docs/sumeh/generators.md` are executed as tests by `tests/docs/test_readme_examples.py`. A `python` block that cannot run in CI (cloud credentials, a cluster, missing files) must be preceded by a `<!-- skip-test: reason -->` line.
 
 ## Commit messages
 

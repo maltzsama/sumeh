@@ -11,14 +11,14 @@ Install Sumeh via pip. The core package includes the Pandas engine. You can add 
 pip install sumeh
 
 # With specific engines
-pip install sumeh[polars,duckdb]
-pip install sumeh[pyspark]
+pip install "sumeh[polars,duckdb]"
+pip install "sumeh[pyspark]"
 
 ```
 
 ## 2. Defining Rules ⚙️
 
-Rules in v2.0 are simply lists of `RuleDefinition` dataclasses. You can define them directly in code, or load them from any source (CSV, databases) using your standard tools like Pandas or DuckDB.
+Rules are simply lists of `RuleDefinition` dataclasses. You can define them directly in code, or load them from any source (CSV, databases) using your standard tools like Pandas or DuckDB.
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -54,7 +54,7 @@ rules_from_df = [RuleDefinition.from_dict(row) for row in df_rules.to_dict(orien
 
 ## 3. Data Validation 🔍
 
-Sumeh v2.0 uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
+Sumeh uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
 
 ```python
 from sumeh import pandas as sumeh_pandas
@@ -76,7 +76,7 @@ from sumeh import duckdb as sumeh_duckdb
 con = duckdb.connect()
 con.register("customers", df)
 
-# DuckDB takes a DataFrame, a file path or a table name registered on the connection
+# DuckDB takes a DataFrame, a relation or a table name registered on the connection
 duckdb_report = sumeh_duckdb.validate("customers", rules, connection=con)
 
 ```

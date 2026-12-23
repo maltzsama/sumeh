@@ -33,7 +33,7 @@ class ValidationResult:
     """
     Output of a Constraint - compares metric to rule expectation.
 
-    A Constraint takes a MetricResult + RuleDef and decides PASS/FAIL:
+    A Constraint takes a MetricResult + RuleDefinition and decides PASS/FAIL:
       - is_complete: checks if completeness_rate >= threshold
       - has_mean: checks if mean >= expected_value
 
@@ -90,11 +90,12 @@ class ValidationReport:
     - df_validated: IValidatedDataFrame wrapper (engine-specific)
     - results: Aggregated statistics per rule
     - Use .split() to separate good vs bad data (delegates to wrapper)
-    - Use .summary() to get lightweight JSON for Deletron
+    - Use .summary() to get a lightweight JSON-friendly dict
 
     Example:
-        >>> from sumeh import pandas, csv
-        >>> rules = csv.get_rules_config("rules.csv")
+        >>> from sumeh import pandas
+        >>> from sumeh.config.csv import load_rules_csv
+        >>> rules = load_rules_csv("rules.csv")
         >>> report = pandas.validate(df, rules)
         >>>
         >>> # Split for storage (delegates to engine wrapper)
@@ -102,8 +103,8 @@ class ValidationReport:
         >>> good_df.to_parquet("clean/users.parquet")
         >>> bad_df.to_parquet("quarantine/users.parquet")
         >>>
-        >>> # Send lightweight metadata to Deletron
-        >>> deletron_sink.push(report.summary())
+        >>> # Lightweight metadata, without the data itself
+        >>> payload = report.summary()
     """
 
     results: List[ValidationResult]
@@ -166,7 +167,8 @@ class ValidationReport:
 
         Returns:
             DataFrame with _dq_errors column (engine-specific type)
-            None if engine doesn't support DataFrame output (e.g. SQL engines)
+                None if there is no DataFrame output (e.g. Dask, Ray,
+                warehouse engines, or DuckDB without bifurcate=True)
 
         Example:
             >>> report = validate(df, rules)
@@ -178,7 +180,7 @@ class ValidationReport:
             >>> # | 1  | John  | 25  | []                            |
             >>> # | 2  | Jane  | -5  | [{"rule": "is_positive"...}]  |
             >>>
-            >>> # Filter to see only errors
+            >>> # Filter to see only errors (PySpark)
             >>> errors = validated_df.filter("size(_dq_errors) > 0")
         """
         return self.get_validated_df()
@@ -192,7 +194,8 @@ class ValidationReport:
 
         Returns:
             DataFrame with _dq_errors column (engine-specific type)
-            None if engine doesn't support DataFrame output (e.g. SQL engines)
+                None if there is no DataFrame output (e.g. Dask, Ray,
+                warehouse engines, or DuckDB without bifurcate=True)
 
         Example:
             >>> # Option 1: Get DataFrame with errors (no split)
@@ -243,7 +246,7 @@ class ValidationReport:
 
     def summary(self, max_sample_ids: int = 100) -> dict:
         """
-        Get lightweight summary for Deletron (no big data).
+        Get a lightweight summary (no row data).
 
         Returns JSON with aggregated statistics + sample IDs.
         Typically ~10KB, suitable for HTTP POST.

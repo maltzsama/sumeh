@@ -24,7 +24,6 @@ Example - Execute (Async):
     ...     max_wait=300      # Timeout after 5 minutes
     ... )
     >>> print(f"Pass rate: {report.pass_rate:.2%}")
-    >>> report.explain()
 
 Example - Generate SQL (Open SQL):
     >>> sql = sumeh_athena.get_validation_sql(

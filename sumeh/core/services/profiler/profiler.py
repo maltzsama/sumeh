@@ -17,7 +17,7 @@ class DataProfiler:
     """
     Scans a dataset and extracts statistical profiles in a single pass.
 
-    Supports: Pandas, PySpark, Polars, Dask, and Ray.
+    Supports: Pandas, PySpark, Polars and Dask.
     """
 
     @staticmethod
@@ -28,7 +28,7 @@ class DataProfiler:
         Generate a complete statistical profile of a DataFrame.
 
         Args:
-            df_target: DataFrame object (Pandas, PySpark, Polars, Dask, Ray)
+            df_target: DataFrame object (Pandas, PySpark, Polars, Dask)
             engine_module: The specific engine module (e.g., sumeh.engines.pyspark)
             sample_size: Optional fraction (0.0-1.0) for sampling before profiling
         """

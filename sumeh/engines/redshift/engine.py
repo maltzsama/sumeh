@@ -88,7 +88,6 @@ def validate(
         >>>
         >>> report = sumeh_redshift.validate("public.users", rules, conn)
         >>> print(report.generated_sql)
-        >>> report.explain()
     """
     start_time = time.time()
 

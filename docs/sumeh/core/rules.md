@@ -1,15 +1,17 @@
 # Rules & Definitions
 
-In Sumeh v2.0, the validation engine is completely decoupled from the storage layer. Rules are defined using a strictly typed dataclass. 
+The validation engine is completely decoupled from the storage layer. Rules are defined using a strictly typed dataclass. 
 
 You extract your rule configurations using your standard data tools (Pandas, DuckDB, etc.) and map them directly into `RuleDefinition` objects.
 
 ## Semantics
 
-Every engine (pandas, polars, dask, pyspark, ray, duckdb and the SQL warehouses
-BigQuery, Snowflake, Redshift, Athena, Trino and Doris) implements the same
-semantics, so the same rules on the same data give the same pass rate. They are
-checked by a cross-engine conformance test.
+pandas, polars, dask, pyspark, duckdb and the SQL warehouses (BigQuery,
+Snowflake, Redshift, Athena, Trino and Doris) implement the same semantics, so
+the same rules on the same data give the same pass rate; a cross-engine
+conformance test checks this. Ray Data runs a subset of the row-level rules (see
+the notes at the end). PyFlink also runs a subset, with its own UDFs, and these
+semantics are not guaranteed there.
 
 **Reported `field`.** For a multi-column rule (`field` is a list, e.g.
 `are_unique` on `["k", "s"]`) every engine reports the comma-joined column
@@ -33,7 +35,7 @@ The same holds for the column named in the `value` of `is_equal_than`.
   columns.
 
 Up to 3.4 `field` was parsed instead; see
-[Upgrading to 3.5](../../index.md#upgrading-to-35).
+[Upgrading to 3.5](https://github.com/maltzsama/sumeh/blob/main/README.md#upgrading-to-35).
 
 `RuleDefinition.from_dict` parses text more leniently, for compatibility: it
 splits `"a,b"` into two columns and strips outer quotes, brackets and spaces.
@@ -52,9 +54,10 @@ A `str` value is compared as text. The compiler of the SQL engines knows no
 column types, so `is_greater_than` with `"10"` on a numeric column is
 `col > '10'` and follows the warehouse (an implicit cast on DuckDB, an error on
 BigQuery or Trino); pandas compares a number with text as not equal. Pass a
-number for a numeric column. The rule loaders (`from_dict`, CSV, YAML) already
-turn numeric text such as `"10"` into `10`; only a `RuleDefinition` built in
-Python keeps the string.
+number for a numeric column. The rule loaders (`from_dict` and
+`load_rules_csv`) already turn numeric text such as `"10"` into `10` (but keep
+`007`, `+5` and `1_000` as text); a `RuleDefinition` built in Python keeps the
+string.
 
 The `value` of the membership rules must be a list; a scalar (for example the
 string `"a,b"`) is an `ERROR` on every engine. `None` entries in the list are
@@ -199,7 +202,8 @@ category; a column without values has entropy `0`.
 `SchemaDef`, a `{column: type}` dict or its JSON). The result is `PASS` when
 `sumeh.core.services.schema.validate` passes, `FAIL` otherwise (pass rate 1 or 0)
 with the missing columns, type, nullability and comment errors in the message.
-sumeh's own `_dq_errors` column is ignored.
+sumeh's own `_dq_errors` column is ignored. pandas, polars and dask columns are
+always treated as nullable, so `"nullable": False` fails there.
 
 **L. Not implemented.** `all_date_checks` ("comprehensive date suite") and
 `has_infogain` (information gain needs a target column) have no definition, so
@@ -207,6 +211,7 @@ no engine runs them: the manifest lists no engine for them and a rule that uses
 one is an `ERROR` that says so. `has_entropy` and `validate_schema` are not
 implemented on the SQL engines either, and the manifest does not list them.
 
-Notes: Ray Data does not implement the uniqueness rules.
+Notes: Ray Data does not implement the uniqueness rules, `is_equal_than`,
+`validate_date_format`, `satisfies` or any table-level rule.
 
 ::: sumeh.core.rules.rule_definition

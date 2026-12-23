@@ -22,7 +22,6 @@ Example - Execute:
     >>>
     >>> report = sumeh_trino.validate("hive.default.users", rules, conn)
     >>> print(f"Pass rate: {report.pass_rate:.2%}")
-    >>> report.explain()
 
 Example - Generate SQL:
     >>> sql = sumeh_trino.get_validation_sql(

@@ -89,7 +89,6 @@ def validate(
         ...     conn
         ... )
         >>> print(report.generated_sql)
-        >>> report.explain()
     """
     start_time = time.time()
 

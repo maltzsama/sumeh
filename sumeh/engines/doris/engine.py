@@ -85,7 +85,6 @@ def validate(
         >>>
         >>> report = sumeh_doris.validate("analytics.users", rules, conn)
         >>> print(report.generated_sql)
-        >>> report.explain()
     """
     start_time = time.time()
 

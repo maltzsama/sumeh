@@ -6,10 +6,11 @@ Supports multiple dialects: duckdb, postgres, spark, bigquery, etc.
 
 Example:
     >>> from sumeh import sql_core
+    >>> from sumeh.core.rules.rule_definition import RuleDefinition
     >>>
     >>> rules = [
-    ...     {"check_type": "is_complete", "field": "email"},
-    ...     {"check_type": "has_mean", "field": "salary", "value": 50000}
+    ...     RuleDefinition(field="email", check_type="is_complete"),
+    ...     RuleDefinition(field="salary", check_type="has_mean", value=50000),
     ... ]
     >>>
     >>> sql, rule_ids = sql_core.compile_rules_to_sql(

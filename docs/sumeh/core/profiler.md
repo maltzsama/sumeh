@@ -4,4 +4,4 @@ Generate rich, column-level statistics for your datasets without having to write
 
 The output from the profiler is designed to be directly consumable by the Sumeh OpenMetadata exporter.
 
-::: sumeh.core.services.profiler
+::: sumeh.core.services.profiler.profiler

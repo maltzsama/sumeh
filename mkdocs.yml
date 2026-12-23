@@ -1,11 +1,11 @@
 site_name: Sumeh DQ — Unified Data Quality Framework
-site_description: "One API. Fifty-plus rules. Fourteen engines. Zero compromise."
+site_description: "One API. Fifty-plus rules. Thirteen engines. Zero compromise."
 site_author: "Demetrius Albuquerque, Otavio Lara"
 
 theme:
   name: material
   logo: img/sumeh.svg
-  favicon: img/favicon.png
+  favicon: img/favicon.ico
 
   palette:
     - media: "(prefers-color-scheme: light)"
@@ -48,8 +48,6 @@ plugins:
             merge_init_into_class: true
             separate_signature: true
             show_docstring_description: true
-            show_private: true
-            show_private_members: true
 
 nav:
   - Home: 
@@ -92,6 +90,10 @@ markdown_extensions:
   - toc:
       permalink: true
       toc_depth: 3
+      # Same anchors as GitHub, so README links work in both places
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
   - admonition
   - pymdownx.details
   - pymdownx.superfences
