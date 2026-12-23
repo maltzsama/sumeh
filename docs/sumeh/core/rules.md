@@ -204,8 +204,9 @@ category; a column without values has entropy `0`.
 `SchemaDef`, a `{column: type}` dict or its JSON). The result is `PASS` when
 `sumeh.core.services.schema.validate` passes, `FAIL` otherwise (pass rate 1 or 0)
 with the missing columns, type, nullability and comment errors in the message.
-sumeh's own `_dq_errors` column is ignored. pandas, polars and dask columns are
-always treated as nullable, so `"nullable": False` fails there.
+sumeh's own `_dq_errors` column is ignored. `"nullable": False` checks the
+declared schema flag on pyspark, and the absence of `NULL`/`NaN` in the data on
+pandas, polars and dask (see [Schema](schema.md#nullable)).
 
 **L. Not implemented.** `all_date_checks` ("comprehensive date suite") and
 `has_infogain` (information gain needs a target column) have no definition, so

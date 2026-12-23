@@ -5,7 +5,16 @@ O(1) Structural validation before O(N) Data Quality processing.
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    Union,
+)
 
 from sumeh.core.services.schema.models import SchemaDef, ColumnDef, SchemaReport
 from sumeh.core.utils import require_capability
@@ -84,6 +93,9 @@ def validate(df_target: Any, expected_schema: SchemaDef) -> SchemaReport:
     require_capability(df_target, "schema_validation", "Schema validation")
 
     actual_cols = _extract_actual_schema(df_target)
+    # On Spark ``nullable`` is the declared schema flag; elsewhere it is observed
+    if not isinstance(df_target, dict) and _get_spark_fields(df_target) is None:
+        _observe_missing(df_target, expected_schema.columns, actual_cols)
 
     report = _validate_recursive(expected_schema.columns, actual_cols)
 
@@ -174,8 +186,10 @@ def _validate_recursive(
                 metadata_errors.update(child_report.metadata_errors)
             elif full_path not in type_errors:
                 type_errors[full_path] = (
-                    f"Nested field validation not supported for '{actual['raw_type']}' "
-                    f"columns without nested schema."
+                    f"Cannot check the nested 'fields' of this contract: column type "
+                    f"'{actual['raw_type']}' has no nested schema that sumeh can read "
+                    f"(only Polars and Spark structs, or lists of them). Remove "
+                    f"'fields' to check the column type alone."
                 )
 
     passed = not (missing_cols or type_errors or metadata_errors)
@@ -241,43 +255,89 @@ def _extract_list_inner(dtype_str: str) -> Optional[str]:
     return None
 
 
-def _compute_dataframe_nullability(obj: Any) -> Dict[str, bool]:
-    """Determine per-column whether nulls are present in a DataFrame."""
+def _needs_missing_check(col_def: ColumnDef) -> bool:
+    """Whether the contract, or one of its nested fields, sets ``nullable: False``."""
+    return col_def.nullable is False or any(
+        _needs_missing_check(child) for child in col_def.fields or []
+    )
+
+
+def _struct_values(series: Any) -> Any:
+    """The structs of a Polars struct column, or of a list/array of structs."""
+    if not hasattr(series.dtype, "inner"):
+        return series
+    import polars as pl
+
+    series = series.drop_nulls()
+    if isinstance(series.dtype, pl.Array):  # fixed size: there is no empty one
+        return series.explode()
+    # An empty list has no element, but ``explode`` would turn it into a null
+    return series.filter(series.list.len() > 0).explode()
+
+
+def _missing_checks(
+    expected_cols: List[ColumnDef],
+    actual_cols: Dict[str, dict],
+    get_series: Callable[[str], Any],
+) -> Iterator[Tuple[dict, Any]]:
+    """Yield ``(actual column, its values)`` for the contracts that need the data."""
+    for col_def in expected_cols:
+        actual = actual_cols.get(col_def.name)
+        if actual is None or not _needs_missing_check(col_def):
+            continue
+        series = get_series(col_def.name)
+        if col_def.nullable is False:
+            yield actual, series
+        children = [c for c in col_def.fields or [] if _needs_missing_check(c)]
+        if children and "nested_fields" in actual:
+            yield from _missing_checks(
+                children, actual["nested_fields"], _struct_values(series).struct.field
+            )
+
+
+def _observe_missing(
+    obj: Any, expected_cols: List[ColumnDef], actual_cols: Dict[str, dict]
+) -> None:
+    """
+    Set ``nullable`` from the data of a Pandas/Polars/Dask DataFrame: whether
+    the column holds a missing value (null or NaN). Only the columns whose
+    contract sets ``nullable: False`` are read; Dask computes them in one pass.
+    """
+    names = {str(col): col for col in obj.columns}
+    checks = list(
+        _missing_checks(expected_cols, actual_cols, lambda name: obj[names[name]])
+    )
+    if not checks:
+        return
+
     if obj.__class__.__module__.startswith("dask"):
-        if len(obj.columns) == 0:
-            return {}
-        return {
-            str(col): bool(has_null)
-            for col, has_null in obj.isna().any().compute().items()
-        }
+        import dask
 
-    nulls: Dict[str, bool] = {}
-    for col in obj.columns:
-        series = obj[col]
-        if hasattr(series, "null_count"):
-            nulls[str(col)] = bool(series.null_count() > 0)
-        elif hasattr(series, "isna"):
-            has_null = series.isna().any()
-            if hasattr(has_null, "compute"):
-                has_null = has_null.compute()
-            nulls[str(col)] = bool(has_null)
-        else:
-            nulls[str(col)] = True
-    return nulls
+        results = dask.compute(*[series.isna().any() for _, series in checks])
+    else:
+        results = [_has_missing(series) for _, series in checks]
+
+    for (actual, _), has_missing in zip(checks, results, strict=True):
+        actual["nullable"] = bool(has_missing)
 
 
-def _extract_df_field_data(
-    dtype: Any, series: Any = None, nullable: Optional[bool] = None
-) -> Dict[str, Any]:
+def _has_missing(series: Any) -> bool:
+    """Whether a Pandas or Polars series holds a null or a NaN."""
+    if not hasattr(series, "null_count"):  # Pandas: isna() includes NaN
+        return bool(series.isna().any())
+    if series.null_count() > 0:
+        return True
+    return series.dtype.is_float() and bool(series.is_nan().any())
+
+
+def _extract_df_field_data(dtype: Any) -> Dict[str, Any]:
     """Build actual schema metadata for a Pandas/Polars/Dask column or nested dtype."""
     dtype_str = str(dtype)
-    if nullable is None:
-        nullable = bool(series.null_count() > 0) if series is not None else True
-
     field_data: Dict[str, Any] = {
         "raw_type": dtype_str,
         "comment": "",
-        "nullable": nullable,
+        # Unknown from the dtype alone: see _observe_missing
+        "nullable": True,
     }
 
     if hasattr(dtype, "inner") and dtype.inner is not None:
@@ -289,11 +349,7 @@ def _extract_df_field_data(
             }
     elif isinstance(getattr(dtype, "fields", None), list):
         field_data["nested_fields"] = {
-            f.name: _extract_df_field_data(
-                f.dtype,
-                series.struct.field(f.name) if series is not None else None,
-            )
-            for f in dtype.fields
+            f.name: _extract_df_field_data(f.dtype) for f in dtype.fields
         }
     else:
         inner = _extract_list_inner(dtype_str)
@@ -391,14 +447,8 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
 
     # Pandas / Polars / Dask DataFrame
     if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
-        null_map = _compute_dataframe_nullability(obj)
         for col in obj.columns:
-            series = obj[col]
-            extracted[str(col)] = _extract_df_field_data(
-                series.dtype,
-                series=series if hasattr(series, "struct") else None,
-                nullable=null_map.get(str(col), True),
-            )
+            extracted[str(col)] = _extract_df_field_data(obj[col].dtype)
 
         return extracted
 

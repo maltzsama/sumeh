@@ -390,7 +390,6 @@ class TestExtractSchema:
 
 
 class TestExtendedDtypesAndRoundTrip:
-
     def test_pandas_datetime_tz_and_category_validate_and_roundtrip(self):
         df = pd.DataFrame(
             {
@@ -439,7 +438,9 @@ class TestExtendedDtypesAndRoundTrip:
     def test_polars_list_element_type_mismatch_fails(self):
         pl = pytest.importorskip("polars")
         df = pl.DataFrame({"lst": [[1, 2]]})
-        schema = SchemaDef.from_dict({"lst": {"type": "list", "element_type": "string"}})
+        schema = SchemaDef.from_dict(
+            {"lst": {"type": "list", "element_type": "string"}}
+        )
         report = validate(df, schema)
         assert report.passed is False
         assert "lst" in report.type_errors
@@ -477,7 +478,9 @@ class TestExtendedDtypesAndRoundTrip:
         sdf = _MockSparkDF(
             [
                 _SparkField("dec", _SparkType("decimal(10,2)"), nullable=False),
-                _SparkField("arr", _SparkType("array<int>", element_type=_SparkType("int"))),
+                _SparkField(
+                    "arr", _SparkType("array<int>", element_type=_SparkType("int"))
+                ),
                 _SparkField(
                     "st",
                     _SparkType(
@@ -507,9 +510,13 @@ class TestExtendedDtypesAndRoundTrip:
 
 
 class TestNullabilityAndNestedContracts:
-
     def test_nullable_false_pandas(self):
-        df_ok = pd.DataFrame({"a": [1, 2], "dt": [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]})
+        df_ok = pd.DataFrame(
+            {
+                "a": [1, 2],
+                "dt": [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")],
+            }
+        )
         schema = SchemaDef.from_dict(
             {
                 "a": {"type": "integer", "nullable": False},
@@ -518,7 +525,9 @@ class TestNullabilityAndNestedContracts:
         )
         assert validate(df_ok, schema).passed is True
 
-        df_null = pd.DataFrame({"a": [1, None], "dt": [pd.Timestamp("2024-01-01"), pd.NaT]})
+        df_null = pd.DataFrame(
+            {"a": [1, None], "dt": [pd.Timestamp("2024-01-01"), pd.NaT]}
+        )
         report = validate(df_null, schema)
         assert report.passed is False
         assert "a" in report.type_errors
@@ -584,7 +593,12 @@ class TestNullabilityAndNestedContracts:
         null_report = validate(
             df_null_nested,
             SchemaDef.from_dict(
-                {"st": {"type": "struct", "fields": {"a": {"type": "integer", "nullable": False}}}}
+                {
+                    "st": {
+                        "type": "struct",
+                        "fields": {"a": {"type": "integer", "nullable": False}},
+                    }
+                }
             ),
         )
         assert null_report.passed is False
@@ -598,3 +612,135 @@ class TestNullabilityAndNestedContracts:
         report = validate(df, schema)
         assert report.passed is False
         assert "st" in report.type_errors
+
+
+class TestObservedNullability:
+    @staticmethod
+    def _not_null(*columns, type_="float"):
+        return SchemaDef.from_dict(
+            {c: {"type": type_, "nullable": False} for c in columns}
+        )
+
+    def test_nan_is_missing_on_pandas(self):
+        df = pd.DataFrame({"a": [1.0, float("nan")]})
+        assert "a" in validate(df, self._not_null("a")).type_errors
+
+    def test_nan_is_missing_on_polars(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"a": [1.0, float("nan")]}, nan_to_null=False)
+        assert df["a"].null_count() == 0
+        assert "a" in validate(df, self._not_null("a")).type_errors
+
+    def test_nan_is_missing_on_dask(self):
+        dd = pytest.importorskip("dask.dataframe")
+        df = dd.from_pandas(pd.DataFrame({"a": [1.0, float("nan")]}), npartitions=2)
+        assert "a" in validate(df, self._not_null("a")).type_errors
+
+    def test_nan_is_missing_in_a_polars_struct_field(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"st": [{"x": float("nan")}]})
+        schema = SchemaDef.from_dict(
+            {
+                "st": {
+                    "type": "struct",
+                    "fields": {"x": {"type": "float", "nullable": False}},
+                }
+            }
+        )
+        assert "st.x" in validate(df, schema).type_errors
+
+    @pytest.mark.parametrize("frame", ["pandas", "polars"])
+    def test_empty_frame_satisfies_not_null(self, frame):
+        lib = pytest.importorskip(frame)
+        df = lib.DataFrame({"a": [1.0]}).head(0)
+        assert validate(df, self._not_null("a")).passed is True
+
+    @pytest.mark.parametrize("frame", ["pandas", "polars"])
+    def test_only_not_null_columns_are_read(self, frame, monkeypatch):
+        lib = pytest.importorskip(frame)
+        read = []
+
+        def has_missing(series):
+            read.append(series.name)
+            return False
+
+        monkeypatch.setattr(
+            "sumeh.core.services.schema.validator._has_missing", has_missing
+        )
+        df = lib.DataFrame({"a": [1], "b": [2]})
+
+        assert validate(df, SchemaDef.from_dict({"a": "int", "b": "int"})).passed
+        extract_schema(df)
+        assert read == []
+
+        schema = SchemaDef.from_dict(
+            {"a": {"type": "int", "nullable": False}, "b": "int"}
+        )
+        assert validate(df, schema).passed
+        assert read == ["a"]
+
+    def test_dask_computes_nothing_unless_needed_and_then_once(self):
+        dask = pytest.importorskip("dask")
+        dd = pytest.importorskip("dask.dataframe")
+        df = dd.from_pandas(
+            pd.DataFrame({"a": [1.0, 2.0], "b": [1.0, None], "c": [1.0, 2.0]}),
+            npartitions=2,
+        )
+        computes = []
+
+        def scheduler(graph, keys, **kwargs):
+            computes.append(keys)
+            return dask.get(graph, keys)
+
+        with dask.config.set(scheduler=scheduler):
+            plain = SchemaDef.from_dict({"a": "float", "b": "float"})
+            assert validate(df, plain).passed
+            assert computes == []
+
+            report = validate(df, self._not_null("a", "b", "c"))
+
+        assert list(report.type_errors) == ["b"]
+        assert len(computes) == 1
+
+
+class TestNestedListsOfStructs:
+    CONTRACT = SchemaDef.from_dict(
+        {
+            "l": {
+                "type": "array",
+                "fields": {"a": {"type": "int", "nullable": False}},
+            }
+        }
+    )
+
+    @pytest.mark.parametrize("fixed", [False, True])
+    def test_not_null_field_passes_without_nulls(self, fixed):
+        pl = pytest.importorskip("polars")
+        struct = pl.Struct({"a": pl.Int64})
+        dtype = pl.Array(struct, 1) if fixed else pl.List(struct)
+        rows = [[{"a": 1}], None]
+        if not fixed:
+            rows.append([])  # no element, so nothing is missing
+        df = pl.DataFrame({"l": pl.Series(rows, dtype=dtype)})
+        report = validate(df, self.CONTRACT)
+        assert report.passed is True, report.type_errors
+
+    @pytest.mark.parametrize("element", [{"a": None}, None])
+    def test_not_null_field_fails_with_a_null(self, element):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"l": [[{"a": 1}, element]]})
+        assert "l.a" in validate(df, self.CONTRACT).type_errors
+
+
+def test_fields_without_nested_schema_names_the_fix():
+    df = pd.DataFrame({"st": [{"a": 1}]})
+    schema = SchemaDef.from_dict({"st": {"type": "string", "fields": {"a": "integer"}}})
+    message = validate(df, schema).type_errors["st"]
+    assert "'fields'" in message
+    assert "Remove 'fields'" in message
+
+
+def test_categorical_with_non_string_categories_is_a_string():
+    df = pd.DataFrame({"c": pd.Categorical([1, 2])})
+    assert validate(df, SchemaDef.from_dict({"c": "category"})).passed
+    assert extract_schema(df) == {"c": {"type": "string"}}

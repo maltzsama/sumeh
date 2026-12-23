@@ -483,3 +483,25 @@ def test_satisfies_and_entropy_in_one_pass_with_other_rules(spark):
         ValidationStatus.FAIL,
         ValidationStatus.PASS,
     ]
+
+
+def test_schema_type_strings_roundtrip(spark):
+    from sumeh.core.services.schema import SchemaDef, extract_schema, validate
+
+    df = spark.createDataFrame(
+        [],
+        "dec decimal(10,2), arr array<int>, st struct<a:int>, mp map<string,int>, "
+        "ts timestamp_ntz, items array<struct<a:int,b:decimal(10,2)>>",
+    )
+    extracted = extract_schema(df)
+
+    assert {name: meta["type"] for name, meta in extracted.items()} == {
+        "dec": "float",
+        "arr": "array",
+        "st": "complex",
+        "mp": "complex",
+        "ts": "datetime",
+        "items": "array",
+    }
+    report = validate(df, SchemaDef.from_dict(extracted, strict=True))
+    assert report.passed, report.to_dict()
