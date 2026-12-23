@@ -51,7 +51,7 @@ athena    = ["pyathena>=3.30.0,<6"]
 bigquery  = ["google-cloud-bigquery>=3.40.1,<4"]
 snowflake = ["snowflake-connector-python>=4.8.1,<6"]
 redshift  = ["redshift-connector>=2.1.14,<3"]
-trino     = ["trino>=0.337.0,<1"]
+trino     = ["trino>=0.341.0,<1"]
 doris     = ["pydoris>=1.1.0,<2"]
 dev       = ["pytest>=9.0.3", "pytest-cov>=4.1", "ruff>=0.1", "mypy>=1", "coverage>=7"]
 
