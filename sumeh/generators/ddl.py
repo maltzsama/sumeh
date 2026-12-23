@@ -238,33 +238,50 @@ class SQLGenerator:
                 "constraints", [c for c in constraints if c.kind not in defaults]
             )
         elif dialect == "clickhouse":
-            # Types are Nullable(...) by default, which excludes NOT NULL.
-            not_null = [
-                c
-                for c in constraints
-                if isinstance(c.kind, exp.NotNullColumnConstraint)
-            ]
-            if not_null:
-                kind.set("nullable", False)
-                column.set("constraints", [c for c in constraints if c not in not_null])
+            cls._require_not_null(column, kind, constraints)
         elif dialect == "bigquery":
-            # TIMESTAMP becomes DATETIME, which needs a DATETIME default.
-            for default in defaults:
-                if isinstance(default.this, exp.CurrentTimestamp):
-                    default.set("this", exp.CurrentDatetime())
+            cls._use_datetime_defaults(defaults)
         elif dialect in ("tsql", "teradata"):
             # No boolean literals (and Teradata has no BOOLEAN or TEXT type).
-            for default in defaults:
-                if isinstance(default.this, exp.Boolean):
-                    default.set("this", exp.Literal.number(int(default.this.this)))
+            cls._use_numeric_booleans(defaults)
             if dialect == "teradata":
-                types = {"BOOLEAN": "BYTEINT", "TEXT": "CLOB"}
-                new_type = types.get(kind.this.name)
-                if new_type:
-                    column.set(
-                        "kind",
-                        exp.DataType(this=exp.DataType.Type.USERDEFINED, kind=new_type),
-                    )
+                cls._use_teradata_type(column, kind)
+
+    @staticmethod
+    def _require_not_null(column: exp.ColumnDef, kind, constraints: list) -> None:
+        """ClickHouse: say NOT NULL in the type, not in a constraint."""
+        # Types are Nullable(...) by default, which excludes NOT NULL.
+        not_null = [
+            c for c in constraints if isinstance(c.kind, exp.NotNullColumnConstraint)
+        ]
+        if not_null:
+            kind.set("nullable", False)
+            column.set("constraints", [c for c in constraints if c not in not_null])
+
+    @staticmethod
+    def _use_datetime_defaults(defaults: list) -> None:
+        """BigQuery: TIMESTAMP becomes DATETIME, which needs a DATETIME default."""
+        for default in defaults:
+            if isinstance(default.this, exp.CurrentTimestamp):
+                default.set("this", exp.CurrentDatetime())
+
+    @staticmethod
+    def _use_numeric_booleans(defaults: list) -> None:
+        """Write TRUE and FALSE defaults as 1 and 0."""
+        for default in defaults:
+            if isinstance(default.this, exp.Boolean):
+                default.set("this", exp.Literal.number(int(default.this.this)))
+
+    @staticmethod
+    def _use_teradata_type(column: exp.ColumnDef, kind) -> None:
+        """Replace the types that Teradata does not have."""
+        types = {"BOOLEAN": "BYTEINT", "TEXT": "CLOB"}
+        new_type = types.get(kind.this.name)
+        if new_type:
+            column.set(
+                "kind",
+                exp.DataType(this=exp.DataType.Type.USERDEFINED, kind=new_type),
+            )
 
     @staticmethod
     def _columns(names, dialect: str) -> str:
@@ -288,58 +305,75 @@ class SQLGenerator:
         **kwargs,
     ) -> str:
         """Apply dialect-specific customizations."""
-        options = []
+        options = cls._dialect_clauses(dialect, kwargs)
+        return ddl + ("\n" + "\n".join(options) if options else "")
 
+    @classmethod
+    def _dialect_clauses(cls, dialect: str, kwargs: dict) -> List[str]:
+        """Clauses that follow the column list, built from the dialect options."""
         if dialect == "bigquery":
-            if kwargs.get("partition_by"):
-                options.append(f"PARTITION BY {kwargs['partition_by']}")
-            if kwargs.get("cluster_by"):
-                options.append(
-                    f"CLUSTER BY {cls._columns(kwargs['cluster_by'], dialect)}"
-                )
+            return cls._bigquery_clauses(dialect, kwargs)
+        if dialect == "snowflake" and kwargs.get("cluster_by"):
+            return [f"CLUSTER BY ({cls._columns(kwargs['cluster_by'], dialect)})"]
+        if dialect == "redshift":
+            return cls._redshift_clauses(dialect, kwargs)
+        if dialect == "databricks":
+            return cls._databricks_clauses(dialect, kwargs)
+        if dialect == "athena":
+            return cls._athena_clauses(dialect, kwargs)
+        if dialect == "mysql" and kwargs.get("engine"):
+            return [f"ENGINE={kwargs['engine']}"]
+        return []
 
-        elif dialect == "snowflake" and kwargs.get("cluster_by"):
+    @classmethod
+    def _bigquery_clauses(cls, dialect: str, kwargs: dict) -> List[str]:
+        options = []
+        if kwargs.get("partition_by"):
+            options.append(f"PARTITION BY {kwargs['partition_by']}")
+        if kwargs.get("cluster_by"):
+            options.append(f"CLUSTER BY {cls._columns(kwargs['cluster_by'], dialect)}")
+        return options
+
+    @classmethod
+    def _redshift_clauses(cls, dialect: str, kwargs: dict) -> List[str]:
+        options = []
+        if kwargs.get("distkey"):
+            options.append(f"DISTKEY({cls._columns([kwargs['distkey']], dialect)})")
+        if kwargs.get("sortkey"):
+            options.append(f"SORTKEY({cls._columns(kwargs['sortkey'], dialect)})")
+        return options
+
+    @classmethod
+    def _databricks_clauses(cls, dialect: str, kwargs: dict) -> List[str]:
+        options = ["USING DELTA"]
+        if kwargs.get("partition_by"):
+            options.append(
+                f"PARTITIONED BY ({cls._columns(kwargs['partition_by'], dialect)})"
+            )
+        if kwargs.get("cluster_by"):
             options.append(
                 f"CLUSTER BY ({cls._columns(kwargs['cluster_by'], dialect)})"
             )
-
-        elif dialect == "redshift":
-            if kwargs.get("distkey"):
-                options.append(f"DISTKEY({cls._columns([kwargs['distkey']], dialect)})")
-            if kwargs.get("sortkey"):
-                options.append(f"SORTKEY({cls._columns(kwargs['sortkey'], dialect)})")
-
-        elif dialect == "databricks":
-            options.append("USING DELTA")
-            if kwargs.get("partition_by"):
-                options.append(
-                    f"PARTITIONED BY ({cls._columns(kwargs['partition_by'], dialect)})"
-                )
-            if kwargs.get("cluster_by"):
-                options.append(
-                    f"CLUSTER BY ({cls._columns(kwargs['cluster_by'], dialect)})"
-                )
-            if kwargs.get("location"):
-                options.append(
-                    f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
-                )
-            # Delta rejects column DEFAULTs unless the table feature is on.
+        if kwargs.get("location"):
             options.append(
-                "TBLPROPERTIES ('delta.feature.allowColumnDefaults' = 'supported')"
+                f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
             )
+        # Delta rejects column DEFAULTs unless the table feature is on.
+        options.append(
+            "TBLPROPERTIES ('delta.feature.allowColumnDefaults' = 'supported')"
+        )
+        return options
 
-        elif dialect == "athena":
-            if kwargs.get("location"):
-                options.append(
-                    f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
-                )
-            if kwargs.get("format"):
-                options.append(f"STORED AS {kwargs['format']}")
-
-        elif dialect == "mysql" and kwargs.get("engine"):
-            options.append(f"ENGINE={kwargs['engine']}")
-
-        return ddl + ("\n" + "\n".join(options) if options else "")
+    @classmethod
+    def _athena_clauses(cls, dialect: str, kwargs: dict) -> List[str]:
+        options = []
+        if kwargs.get("location"):
+            options.append(
+                f"LOCATION {cls._string_literal(kwargs['location'], dialect)}"
+            )
+        if kwargs.get("format"):
+            options.append(f"STORED AS {kwargs['format']}")
+        return options
 
     @classmethod
     def list_dialects(cls) -> List[str]:

@@ -16,7 +16,7 @@ import pandas as pd
 from sumeh.core.engine_support import field_label
 from sumeh.core.rules.rule_definition import RuleDefinition
 from sumeh.core.utils import parse_literal_collection
-from sumeh.engines.pyflink.registry import is_supported
+from sumeh.engines.pyflink.registry import get_udf_name, is_supported
 from sumeh.engines.sql_core.identifiers import table_sql
 
 UnsupportedRules = List[Tuple[RuleDefinition, str]]
@@ -204,6 +204,46 @@ def generate_validation_sql(rules: List[RuleDefinition], table_name: str) -> str
     return sql
 
 
+def _pattern(value: Any) -> str:
+    """Literal of the regular expression of ``has_pattern``."""
+    try:
+        re.compile(value)
+    except (re.error, TypeError) as exc:
+        raise ValueError(f"invalid regular expression {value!r}") from exc
+    return _string(str(value))
+
+
+# Checks whose UDF takes only the column
+_COLUMN_CHECKS = frozenset(
+    """
+    is_complete is_legit is_positive is_negative is_in_millions is_in_billions
+    is_today is_yesterday is_t_minus_1 is_t_minus_2 is_t_minus_3 is_past_date
+    is_future_date is_on_weekday is_on_weekend is_on_monday is_on_tuesday
+    is_on_wednesday is_on_thursday is_on_friday is_on_saturday is_on_sunday
+    """.split()
+)
+
+# Checks whose UDF also takes the rule value: how the value is written
+_VALUE_WRITERS = {
+    "has_pattern": _pattern,
+    "is_equal": _literal,
+    "is_equal_than": _column,  # column-to-column comparison
+    "is_greater_than": _number,
+    "is_less_than": _number,
+    "is_greater_or_equal_than": _number,
+    "is_less_or_equal_than": _number,
+    "is_in": _collection,
+    "is_contained_in": _collection,
+    "not_in": _collection,
+    "not_contained_in": _collection,
+    "is_date_after": _date_string,
+    "is_date_before": _date_string,
+}
+
+# Checks whose value is [min, max]: how each bound is written
+_RANGE_WRITERS = {"is_between": _number, "is_date_between": _date_string}
+
+
 def _build_check_sql(rule: RuleDefinition) -> str:
     """
     Build SQL fragment for a single rule.
@@ -214,123 +254,14 @@ def _build_check_sql(rule: RuleDefinition) -> str:
     field = _column(rule.field)
     check_type = rule.check_type
 
-    # Completeness
-    if check_type == "is_complete":
-        return f"sumeh_check_complete({field})"
-
-    # Pattern
-    elif check_type == "has_pattern":
-        try:
-            re.compile(rule.value)
-        except (re.error, TypeError) as exc:
-            raise ValueError(f"invalid regular expression {rule.value!r}") from exc
-        return f"sumeh_check_pattern({field}, {_string(str(rule.value))})"
-
-    elif check_type == "is_legit":
-        return f"sumeh_check_legit({field})"
-
-    # Comparison
-    elif check_type == "is_equal":
-        return f"sumeh_check_equal({field}, {_literal(rule.value)})"
-
-    elif check_type == "is_equal_than":
-        # Column-to-column comparison
-        other_column = _column(rule.value)
-        return f"sumeh_check_equal_column({field}, {other_column})"
-
-    elif check_type == "is_greater_than":
-        return f"sumeh_check_greater({field}, {_number(rule.value)})"
-
-    elif check_type == "is_less_than":
-        return f"sumeh_check_less({field}, {_number(rule.value)})"
-
-    elif check_type == "is_greater_or_equal_than":
-        return f"sumeh_check_greater_or_equal({field}, {_number(rule.value)})"
-
-    elif check_type == "is_less_or_equal_than":
-        return f"sumeh_check_less_or_equal({field}, {_number(rule.value)})"
-
-    elif check_type == "is_positive":
-        return f"sumeh_check_positive({field})"
-
-    elif check_type == "is_negative":
-        return f"sumeh_check_negative({field})"
-
-    elif check_type == "is_in_millions":
-        return f"sumeh_check_in_millions({field})"
-
-    elif check_type == "is_in_billions":
-        return f"sumeh_check_in_billions({field})"
-
-    elif check_type == "is_between":
-        min_val, max_val = _pair(rule.value)
-        return f"sumeh_check_between({field}, {_number(min_val)}, {_number(max_val)})"
-
-    # Membership
-    elif check_type in ["is_in", "is_contained_in"]:
-        return f"sumeh_check_in_list({field}, {_collection(rule.value)})"
-
-    elif check_type in ["not_in", "not_contained_in"]:
-        return f"sumeh_check_not_in_list({field}, {_collection(rule.value)})"
-
-    # Date
-    elif check_type == "is_today":
-        return f"sumeh_check_date_today({field})"
-
-    elif check_type in ["is_yesterday", "is_t_minus_1"]:
-        return f"sumeh_check_date_yesterday({field})"
-
-    elif check_type == "is_t_minus_2":
-        return f"sumeh_check_date_t_minus_2({field})"
-
-    elif check_type == "is_t_minus_3":
-        return f"sumeh_check_date_t_minus_3({field})"
-
-    elif check_type == "is_past_date":
-        return f"sumeh_check_date_past({field})"
-
-    elif check_type == "is_future_date":
-        return f"sumeh_check_date_future({field})"
-
-    elif check_type == "is_on_weekday":
-        return f"sumeh_check_date_weekday({field})"
-
-    elif check_type == "is_on_weekend":
-        return f"sumeh_check_date_weekend({field})"
-
-    elif check_type == "is_on_monday":
-        return f"sumeh_check_date_monday({field})"
-
-    elif check_type == "is_on_tuesday":
-        return f"sumeh_check_date_tuesday({field})"
-
-    elif check_type == "is_on_wednesday":
-        return f"sumeh_check_date_wednesday({field})"
-
-    elif check_type == "is_on_thursday":
-        return f"sumeh_check_date_thursday({field})"
-
-    elif check_type == "is_on_friday":
-        return f"sumeh_check_date_friday({field})"
-
-    elif check_type == "is_on_saturday":
-        return f"sumeh_check_date_saturday({field})"
-
-    elif check_type == "is_on_sunday":
-        return f"sumeh_check_date_sunday({field})"
-
-    elif check_type == "is_date_between":
-        start, end = _pair(rule.value)
-        return (
-            f"sumeh_check_date_between({field}, "
-            f"{_date_string(start)}, {_date_string(end)})"
-        )
-
-    elif check_type == "is_date_after":
-        return f"sumeh_check_date_after({field}, {_date_string(rule.value)})"
-
-    elif check_type == "is_date_before":
-        return f"sumeh_check_date_before({field}, {_date_string(rule.value)})"
-
+    if check_type in _COLUMN_CHECKS:
+        arguments = [field]
+    elif check_type in _VALUE_WRITERS:
+        arguments = [field, _VALUE_WRITERS[check_type](rule.value)]
+    elif check_type in _RANGE_WRITERS:
+        write = _RANGE_WRITERS[check_type]
+        arguments = [field, *(write(bound) for bound in _pair(rule.value))]
     else:
         raise ValueError("check type is not supported")
+
+    return f"{get_udf_name(check_type)}({', '.join(arguments)})"
