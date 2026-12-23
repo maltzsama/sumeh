@@ -20,6 +20,40 @@ def _read_value(raw: str | None) -> Any:
     return RuleDefinition._parse_value(raw)
 
 
+def _read_headers(reader: csv.DictReader, filepath: Path) -> List[str]:
+    """Normalized column names; raise on a duplicate or a missing required one."""
+    headers = [name.strip().lower() for name in reader.fieldnames or []]
+    if len(set(headers)) != len(headers):
+        raise ValueError(f"{filepath}:1: duplicate CSV column")
+    required = {"field", "check_type"}
+    if missing := required.difference(headers):
+        raise ValueError(
+            f"{filepath}:1: missing required column(s): {', '.join(sorted(missing))}"
+        )
+    return headers
+
+
+def _parse_row(row: dict) -> RuleDefinition:
+    """One rule from a CSV row."""
+    field = row.get("field")
+    check_type = (row.get("check_type") or "").strip()
+    if field is None or not field.strip() or not check_type:
+        raise ValueError("field and check_type must both be present")
+    execute = (row.get("execute") or "").strip().lower()
+    return RuleDefinition(
+        field=field,
+        check_type=check_type,
+        value=_read_value(row.get("value")),
+        threshold=RuleDefinition._parse_threshold(row.get("threshold")),
+        tolerance=RuleDefinition._parse_tolerance(row.get("tolerance")),
+        level=row.get("level") or "ROW",
+        category=row.get("category") or "unknown",
+        execute=not execute or execute in ("true", "1", "yes", "y", "t"),
+        id=row.get("rule_id") or row.get("id"),
+        filter=row.get("filter"),
+    )
+
+
 def load_rules_csv(filepath: str | Path) -> List[RuleDefinition]:
     """Load rules from a UTF-8 CSV with field and check_type columns."""
     filepath = Path(filepath)
@@ -31,15 +65,7 @@ def load_rules_csv(filepath: str | Path) -> List[RuleDefinition]:
     with filepath.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle, strict=True)
         try:
-            headers = [name.strip().lower() for name in reader.fieldnames or []]
-            if len(set(headers)) != len(headers):
-                raise ValueError(f"{filepath}:1: duplicate CSV column")
-            required = {"field", "check_type"}
-            if missing := required.difference(headers):
-                raise ValueError(
-                    f"{filepath}:1: missing required column(s): {', '.join(sorted(missing))}"
-                )
-            reader.fieldnames = headers
+            reader.fieldnames = _read_headers(reader, filepath)
 
             for row in reader:
                 if None in row:
@@ -49,24 +75,7 @@ def load_rules_csv(filepath: str | Path) -> List[RuleDefinition]:
                 if not any(cell and cell.strip() for cell in row.values()):
                     continue
                 try:
-                    field = row.get("field")
-                    check_type = (row.get("check_type") or "").strip()
-                    if field is None or not field.strip() or not check_type:
-                        raise ValueError("field and check_type must both be present")
-                    execute = (row.get("execute") or "").strip().lower()
-                    rule = RuleDefinition(
-                        field=field,
-                        check_type=check_type,
-                        value=_read_value(row.get("value")),
-                        threshold=RuleDefinition._parse_threshold(row.get("threshold")),
-                        tolerance=RuleDefinition._parse_tolerance(row.get("tolerance")),
-                        level=row.get("level") or "ROW",
-                        category=row.get("category") or "unknown",
-                        execute=not execute
-                        or execute in ("true", "1", "yes", "y", "t"),
-                        id=row.get("rule_id") or row.get("id"),
-                        filter=row.get("filter"),
-                    )
+                    rule = _parse_row(row)
                 except ValueError as exc:
                     raise ValueError(f"{filepath}:{reader.line_num}: {exc}") from exc
                 rules.append(rule)

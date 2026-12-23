@@ -36,6 +36,50 @@ def _run_batch(
     return validate_results(tuple(row), rule_ids, rules, total_rows=total_rows), sql
 
 
+def _run_each(
+    rules: List[RuleDefinition],
+    table: str,
+    dialect: str,
+    execute_row: ExecuteRow,
+    total_rows: int,
+    global_filter: str | None,
+) -> List[ValidationResult]:
+    """One query per rule; a rule whose query fails becomes an ERROR result."""
+    results: List[ValidationResult] = []
+    for rule in rules:
+        try:
+            single, _ = _run_batch(
+                [rule], table, dialect, execute_row, total_rows, global_filter
+            )
+            results.append(single[0])
+        except Exception as e:
+            results.append(build_error_result(rule, f"Error: {e}"))
+    return results
+
+
+def _run_isolated(
+    rules: List[RuleDefinition],
+    table: str,
+    dialect: str,
+    execute_row: ExecuteRow,
+    total_rows: int,
+    global_filter: str | None,
+) -> Tuple[List[ValidationResult], str]:
+    """
+    One query for all the rules, or one per rule if that query fails.
+
+    The SQL returned is the combined query, or "" if it failed.
+    """
+    try:
+        return _run_batch(rules, table, dialect, execute_row, total_rows, global_filter)
+    except Exception:
+        # Fallback: one query per rule so a single bad rule cannot sink the run
+        results = _run_each(
+            rules, table, dialect, execute_row, total_rows, global_filter
+        )
+        return results, ""
+
+
 def run_with_isolation(
     rules: List[RuleDefinition],
     table: str,
@@ -79,22 +123,11 @@ def run_with_isolation(
         batch_rules, references = apply_baseline(
             [r for _, r in compilable], baseline_provider
         )
-        try:
-            batch_results, generated_sql = _run_batch(
-                batch_rules, table, dialect, execute_row, total_rows, global_filter
-            )
-            for (i, _), res in zip(compilable, batch_results, strict=True):
-                results[i] = res
-        except Exception:
-            # Fallback: one query per rule so a single bad rule cannot sink the run
-            for (i, _), rule in zip(compilable, batch_rules, strict=True):
-                try:
-                    single, _ = _run_batch(
-                        [rule], table, dialect, execute_row, total_rows, global_filter
-                    )
-                    results[i] = single[0]
-                except Exception as e:
-                    results[i] = build_error_result(rule, f"Error: {e}")
+        batch_results, generated_sql = _run_isolated(
+            batch_rules, table, dialect, execute_row, total_rows, global_filter
+        )
+        for (i, _), res in zip(compilable, batch_results, strict=True):
+            results[i] = res
         mark_baseline(
             [cast(ValidationResult, results[i]) for i, _ in compilable], references
         )

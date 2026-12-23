@@ -14,6 +14,59 @@ from sumeh.engines.sql_core.identifiers import table_expr
 from sumeh.engines.sql_core.registry import get_analyzer
 
 
+def _rule_expression(analyzer, rule, index, dialect: str | None, flag_projections):
+    """
+    Aggregate expression of one rule, adapted to the dialect.
+
+    A window-based rule (uniqueness) also appends to ``flag_projections`` the
+    flag column that its aggregate reads.
+    """
+    if hasattr(analyzer, "row_fail_condition") and not hasattr(
+        analyzer, "row_condition"
+    ):
+        # Window-based rule (uniqueness): flag column computed in a sub-select
+        flag_alias = f"_dq_dup_{index}"
+        flag_projections.append(
+            adapt_for_dialect(analyzer.row_fail_condition(rule), dialect).as_(
+                flag_alias
+            )
+        )
+        return analyzer.analyze(rule, exp.column(flag_alias))
+
+    if getattr(analyzer, "dialect_aware", False):
+        expression_ast = analyzer.analyze(rule, dialect=dialect)
+    else:
+        expression_ast = analyzer.analyze(rule)
+    return adapt_for_dialect(expression_ast, dialect)
+
+
+def _build_query(
+    table_name: str,
+    dialect: str | None,
+    global_filter: str | None,
+    projections,
+    count_projections,
+    flag_projections,
+):
+    """SELECT of the projections over the table, or over the flag sub-select."""
+    source = table_expr(table_name, dialect)
+    where_ast = (
+        sqlglot.parse_one(global_filter, read=dialect) if global_filter else None
+    )
+    if flag_projections:
+        inner = exp.select("*", *flag_projections).from_(source.copy())
+        if where_ast is not None:
+            inner = inner.where(where_ast)
+        return exp.select(*projections, *count_projections).from_(
+            inner.subquery("_dq_src")
+        )
+
+    query_ast = exp.select(*projections, *count_projections).from_(source.copy())
+    if where_ast is not None:
+        query_ast = query_ast.where(where_ast)
+    return query_ast
+
+
 def compile_rules_to_sql(
     rules: List,
     table_name: str,
@@ -34,7 +87,7 @@ def compile_rules_to_sql(
     """
     projections = []
     count_projections = []
-    flag_projections = []
+    flag_projections: list = []
     rule_ids: List[str] = []
 
     for rule in rules:
@@ -44,23 +97,9 @@ def compile_rules_to_sql(
             continue
 
         index = len(rule_ids)
-        if hasattr(analyzer, "row_fail_condition") and not hasattr(
-            analyzer, "row_condition"
-        ):
-            # Window-based rule (uniqueness): flag column computed in a sub-select
-            flag_alias = f"_dq_dup_{index}"
-            flag_projections.append(
-                adapt_for_dialect(analyzer.row_fail_condition(rule), dialect).as_(
-                    flag_alias
-                )
-            )
-            expression_ast = analyzer.analyze(rule, exp.column(flag_alias))
-        else:
-            if getattr(analyzer, "dialect_aware", False):
-                expression_ast = analyzer.analyze(rule, dialect=dialect)
-            else:
-                expression_ast = analyzer.analyze(rule)
-            expression_ast = adapt_for_dialect(expression_ast, dialect)
+        expression_ast = _rule_expression(
+            analyzer, rule, index, dialect, flag_projections
+        )
 
         if rule.filter:
             filter_condition = cast(
@@ -83,22 +122,14 @@ def compile_rules_to_sql(
     if not projections:
         return "", []
 
-    source = table_expr(table_name, dialect)
-    where_ast = (
-        sqlglot.parse_one(global_filter, read=dialect) if global_filter else None
+    query_ast = _build_query(
+        table_name,
+        dialect,
+        global_filter,
+        projections,
+        count_projections,
+        flag_projections,
     )
-    if flag_projections:
-        inner = exp.select("*", *flag_projections).from_(source.copy())
-        if where_ast is not None:
-            inner = inner.where(where_ast)
-        query_ast = exp.select(*projections, *count_projections).from_(
-            inner.subquery("_dq_src")
-        )
-    else:
-        query_ast = exp.select(*projections, *count_projections).from_(source.copy())
-        if where_ast is not None:
-            query_ast = query_ast.where(where_ast)
-
     sql = query_ast.sql(dialect=dialect, pretty=True)
 
     return sql, rule_ids
