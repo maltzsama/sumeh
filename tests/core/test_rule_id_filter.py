@@ -16,7 +16,8 @@ class TestRuleId:
     def test_derived_id_is_set_and_stable(self):
         a = RuleDefinition(field="age", check_type="is_positive")
         b = RuleDefinition(field="age", check_type="is_positive")
-        assert a.id and a.id == b.id
+        assert a.id
+        assert a.id == b.id
         assert a.id.startswith("is_positive:age:")
 
     def test_distinct_rules_get_distinct_ids(self):
@@ -81,11 +82,13 @@ class TestRuleId:
         path = tmp_path / "rules.csv"
         path.write_text("field,check_type,value\nx,is_positive,\n")
         (rule,) = load_rules_csv(path)
-        assert rule.id and rule.filter is None
+        assert rule.id
+        assert rule.filter is None
 
     def test_ddl_has_rule_id_and_filter_columns(self):
         ddl = SQLGenerator.generate("rules", "postgres")
-        assert "rule_id" in ddl and "filter" in ddl
+        assert "rule_id" in ddl
+        assert "filter" in ddl
 
 
 class TestFilter:

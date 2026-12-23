@@ -126,5 +126,6 @@ def test_ray_does_not_declare_profiling(ray_data):
     from sumeh.engines import ray as sumeh_ray
 
     assert not has_capability("ray", "profiling")
+    data = ray_data.from_pandas(FRAME)
     with pytest.raises(NotImplementedError, match="not supported on Ray"):
-        DataProfiler.profile(ray_data.from_pandas(FRAME), sumeh_ray)
+        DataProfiler.profile(data, sumeh_ray)

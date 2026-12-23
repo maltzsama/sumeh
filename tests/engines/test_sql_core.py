@@ -128,8 +128,9 @@ class TestWeekdayAnalyzer:
             field = "dt"
             value = None
 
+        rule = _F()
         with pytest.raises(NotImplementedError):
-            WeekdayAnalyzer.analyze(_F())
+            WeekdayAnalyzer.analyze(rule)
 
     def test_field_as_list_uses_first(self):
         rule = RuleDefinition(field=["dt", "other"], check_type="is_on_monday")
@@ -256,8 +257,9 @@ class TestDateAnalyzerTMinus:
             field = "dt"
             value = None
 
+        rule = _F()
         with pytest.raises(NotImplementedError):
-            DateAnalyzer.analyze(_F())
+            DateAnalyzer.analyze(rule)
 
 
 # ---------------------------------------------------------------------------
@@ -589,7 +591,8 @@ class TestSemanticsSQL:
         assert expected in sql
         if dialect == "snowflake":
             assert "> 0" in sql
-            assert "REGEXP_LIKE" not in sql and "RLIKE" not in sql
+            assert "REGEXP_LIKE" not in sql
+            assert "RLIKE" not in sql
 
     def test_has_pattern_casts_to_text_and_ignores_null(self):
         sql = " ".join(self._sql("has_pattern", "duckdb", value="b").split())

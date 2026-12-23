@@ -142,7 +142,8 @@ def test_rule_left_out_is_warned_about(rule, reason):
 
     assert len(caught) == 1
     message = str(caught[0].message)
-    assert rule.check_type in message and reason in message
+    assert rule.check_type in message
+    assert reason in message
     assert sql == f"SELECT *, {NO_ERRORS} as _dq_errors FROM src"
 
 
@@ -244,8 +245,10 @@ def test_validate_exposes_the_rules_left_out(engine):
     unique = Rule(field="id", check_type="is_unique")
     rules = [unique, Rule(field="id", check_type="is_positive")]
 
+    table_env = FakeTableEnvironment()
+
     with pytest.warns(UserWarning, match="is_unique on 'id'") as caught:
-        result = engine.validate(FakeTableEnvironment(), rules, "src")
+        result = engine.validate(table_env, rules, "src")
 
     assert len(caught) == 1
     assert caught[0].filename == __file__
@@ -361,8 +364,9 @@ def test_flink_splits_every_row_into_one_side(flink):
 
 
 def test_flink_without_runnable_rules(flink):
+    rules = [Rule(field="id", check_type="is_unique")]
     with pytest.warns(UserWarning, match="is_unique"):
-        result = _validate(flink, [Rule(field="id", check_type="is_unique")])
+        result = _validate(flink, rules)
     good, bad = result.split()
 
     assert [row[0] for row in _rows(good)] == [-1, 1]
