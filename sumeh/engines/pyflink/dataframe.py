@@ -6,6 +6,8 @@ Wraps PyFlink Table to add split() method for bifurcation.
 
 from typing import Tuple, Any
 
+from sumeh.engines.pyflink.sql_generator import quote_identifier
+
 
 class ValidatedFlinkTable:
     """
@@ -18,14 +20,16 @@ class ValidatedFlinkTable:
         >>> bad_table.execute_insert("dlq_topic")
     """
 
-    def __init__(self, table: Any):
+    def __init__(self, table: Any, unsupported_rules: Any = None):
         """
         Wrap a PyFlink Table with _dq_errors column.
 
         Args:
             table: PyFlink Table with _dq_errors column
+            unsupported_rules: (rule, reason) pairs left out of the query
         """
         self._table = table
+        self.unsupported_rules = list(unsupported_rules or [])
 
     def split(self, error_column: str = "_dq_errors") -> Tuple[Any, Any]:
         """
@@ -44,17 +48,23 @@ class ValidatedFlinkTable:
             >>> good.execute_insert("clean_sink")
             >>> bad.execute_insert("quarantine_sink")
         """
-        # Good: no errors (empty array)
-        good_table = self._table.filter(f"{error_column} = ARRAY[]")
+        from pyflink.table.expressions import call_sql, col
 
-        # Remove error column from good table
+        # The column holds one entry per rule, NULL when the row passed it
+        failures = (
+            f"CARDINALITY(ARRAY_REMOVE({quote_identifier(error_column)}, "
+            "CAST(NULL AS STRING)))"
+        )
+
         columns = [
-            c for c in self._table.get_schema().get_field_names() if c != error_column
+            col(c)
+            for c in self._table.get_schema().get_field_names()
+            if c != error_column
         ]
-        good_table = good_table.select(",".join(columns))
+        good_table = self._table.filter(call_sql(f"{failures} = 0")).select(*columns)
 
-        # Bad: has errors (non-empty array)
-        bad_table = self._table.filter(f"{error_column} != ARRAY[]")
+        # Bad: at least one rule failed
+        bad_table = self._table.filter(call_sql(f"{failures} > 0"))
 
         return good_table, bad_table
 
@@ -68,15 +78,17 @@ class ValidatedFlinkTable:
 
     def filter(self, condition: str):
         """Proxy to PyFlink filter"""
-        return ValidatedFlinkTable(self._table.filter(condition))
+        return ValidatedFlinkTable(
+            self._table.filter(condition), self.unsupported_rules
+        )
 
     def select(self, *fields):
         """Proxy to PyFlink select"""
-        return ValidatedFlinkTable(self._table.select(*fields))
+        return ValidatedFlinkTable(self._table.select(*fields), self.unsupported_rules)
 
     def where(self, condition: str):
         """Proxy to PyFlink where (alias for filter)"""
-        return ValidatedFlinkTable(self._table.where(condition))
+        return ValidatedFlinkTable(self._table.where(condition), self.unsupported_rules)
 
     def execute_insert(self, table_path: str, overwrite: bool = False):
         """Proxy to PyFlink execute_insert"""

@@ -10,6 +10,7 @@ from datetime import datetime, date, timedelta
 
 from pyflink.table import DataTypes
 from pyflink.table.udf import udf
+from sumeh.core.logic.decimals import align_numbers, is_member
 from sumeh.core.utils import parse_literal_collection
 from sumeh.engines.pyflink.protocols import stream_validator
 
@@ -38,6 +39,7 @@ def sumeh_check_equal(value, expected):
     """Check if value == expected."""
     if value is None:
         return None
+    value, expected = align_numbers(value, expected)
     if value != expected:
         return f"not_equal:{expected}"
     return None
@@ -53,6 +55,7 @@ def sumeh_check_equal_column(value1, value2):
     """
     if value1 is None or value2 is None:
         return None
+    value1, value2 = align_numbers(value1, value2)
     if value1 != value2:
         return "columns_not_equal"
     return None
@@ -64,6 +67,7 @@ def sumeh_check_greater(value, threshold):
     """Check if value > threshold."""
     if value is None:
         return None
+    value, threshold = align_numbers(value, threshold)
     if value <= threshold:
         return f"not_greater_than:{threshold}"
     return None
@@ -75,6 +79,7 @@ def sumeh_check_greater_or_equal(value, threshold):
     """Check if value >= threshold."""
     if value is None:
         return None
+    value, threshold = align_numbers(value, threshold)
     if value < threshold:
         return f"not_greater_or_equal:{threshold}"
     return None
@@ -86,6 +91,7 @@ def sumeh_check_less(value, threshold):
     """Check if value < threshold."""
     if value is None:
         return None
+    value, threshold = align_numbers(value, threshold)
     if value >= threshold:
         return f"not_less_than:{threshold}"
     return None
@@ -97,6 +103,7 @@ def sumeh_check_less_or_equal(value, threshold):
     """Check if value <= threshold."""
     if value is None:
         return None
+    value, threshold = align_numbers(value, threshold)
     if value > threshold:
         return f"not_less_or_equal:{threshold}"
     return None
@@ -152,7 +159,9 @@ def sumeh_check_between(value, min_val, max_val):
     """Check if min_val <= value <= max_val."""
     if value is None:
         return None
-    if value < min_val or value > max_val:
+    low, low_bound = align_numbers(value, min_val)
+    high, high_bound = align_numbers(value, max_val)
+    if low < low_bound or high > high_bound:
         return f"not_between:{min_val}-{max_val}"
     return None
 
@@ -170,7 +179,7 @@ def sumeh_check_in_list(value, allowed_values):
         return None
     # allowed_values comes as string, parse it
     allowed = parse_literal_collection(allowed_values)
-    if value not in allowed:
+    if not is_member(value, allowed):
         return f"not_in_list:{allowed_values}"
     return None
 
@@ -182,7 +191,7 @@ def sumeh_check_not_in_list(value, forbidden_values):
     if value is None:
         return None
     forbidden = parse_literal_collection(forbidden_values)
-    if value in forbidden:
+    if is_member(value, forbidden):
         return f"in_forbidden_list:{forbidden_values}"
     return None
 
@@ -195,10 +204,10 @@ def sumeh_check_not_in_list(value, forbidden_values):
 @udf(result_type=DataTypes.STRING())
 @stream_validator
 def sumeh_check_pattern(value, pattern):
-    """Check if value matches regex pattern."""
+    """Check if the regex pattern is found in the value (not anchored)."""
     if value is None:
         return None
-    if not re.match(pattern, str(value)):
+    if not re.search(pattern, str(value)):
         return f"pattern_mismatch:{pattern}"
     return None
 

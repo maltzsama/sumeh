@@ -31,8 +31,7 @@ The same holds for the column named in the `value` of `is_equal_than`.
   `order` for a column created as `"order"` and `ORDER` for `"ORDER"`.
 - `a.b` does not reach a struct field or a qualified column. Use `satisfies`
   (`a.b IS NOT NULL`) or a view.
-- Known limits: PySpark returns an `ERROR` for a name that contains a dot, and
-  PyFlink supports only plain names (letters, digits and `_`).
+- Known limit: PySpark returns an `ERROR` for a name that contains a dot.
 - A string written as a bracketed list with a comma, `"[a, b]"`, is a list of
   columns.
 
