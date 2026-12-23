@@ -5,10 +5,16 @@ Supports: CSV, Parquet, JSON, Excel
 """
 
 from pathlib import Path
-from typing import Union, Any
+from typing import Any
+
+_PARQUET_SUFFIXES = (".parquet", ".pq")
+_JSON_SUFFIX = ".json"
+_JSON_LINES_SUFFIXES = (".jsonl", ".ndjson")
+_JSON_SUFFIXES = (_JSON_SUFFIX, *_JSON_LINES_SUFFIXES)
+_EXCEL_SUFFIXES = (".xlsx", ".xls")
 
 
-def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
+def load_data(filepath: str | Path, engine: str = "pandas") -> Any:
     """
     Load data file into DataFrame.
 
@@ -47,11 +53,11 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
 
         if suffix == ".csv":
             return pd.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             return pd.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return pd.read_json(filepath, lines=(suffix in [".jsonl", ".ndjson"]))
-        elif suffix in [".xlsx", ".xls"]:
+        elif suffix in _JSON_SUFFIXES:
+            return pd.read_json(filepath, lines=(suffix in _JSON_LINES_SUFFIXES))
+        elif suffix in _EXCEL_SUFFIXES:
             return pd.read_excel(filepath)
         else:
             raise ValueError(f"Unsupported file type: {suffix}")
@@ -61,13 +67,13 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
 
         if suffix == ".csv":
             return pl.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             return pl.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            if suffix == ".json":
+        elif suffix in _JSON_SUFFIXES:
+            if suffix == _JSON_SUFFIX:
                 return pl.read_json(filepath)
             return pl.read_ndjson(filepath)
-        elif suffix in [".xlsx", ".xls"]:
+        elif suffix in _EXCEL_SUFFIXES:
             return pl.read_excel(filepath)
         else:
             raise ValueError(f"Unsupported file type: {suffix}")
@@ -77,10 +83,10 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
 
         if suffix == ".csv":
             return dd.read_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             return dd.read_parquet(filepath)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
-            return dd.read_json(filepath, lines=(suffix != ".json"))
+        elif suffix in _JSON_SUFFIXES:
+            return dd.read_json(filepath, lines=(suffix != _JSON_SUFFIX))
         else:
             raise ValueError(f"Dask doesn't support {suffix}")
 
@@ -89,11 +95,11 @@ def load_data(filepath: Union[str, Path], engine: str = "pandas") -> Any:
 
         if suffix == ".csv":
             return spark.read.csv(str(filepath), header=True, inferSchema=True)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             return spark.read.parquet(str(filepath))
-        elif suffix == ".json":
+        elif suffix == _JSON_SUFFIX:
             return spark.read.option("multiLine", True).json(str(filepath))
-        elif suffix in [".jsonl", ".ndjson"]:
+        elif suffix in _JSON_LINES_SUFFIXES:
             return spark.read.json(str(filepath))
         else:
             raise ValueError(f"PySpark doesn't support {suffix}")
@@ -127,7 +133,7 @@ def _spark_stringify_complex(df: Any) -> Any:
     return df
 
 
-def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
+def save_data(df: Any, filepath: str | Path, engine: str = "pandas"):
     """
     Save DataFrame to file.
 
@@ -145,13 +151,13 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
     if engine == "pandas":
         if suffix == ".csv":
             df.to_csv(filepath, index=False)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             df.to_parquet(filepath, index=False)
-        elif suffix == ".json":
+        elif suffix == _JSON_SUFFIX:
             df.to_json(filepath, orient="records")
-        elif suffix in [".jsonl", ".ndjson"]:
+        elif suffix in _JSON_LINES_SUFFIXES:
             df.to_json(filepath, orient="records", lines=True)
-        elif suffix in [".xlsx", ".xls"]:
+        elif suffix in _EXCEL_SUFFIXES:
             df.to_excel(filepath, index=False)
         else:
             raise ValueError(f"Unsupported file type for pandas: {suffix}")
@@ -159,13 +165,13 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
     elif engine == "polars":
         if suffix == ".csv":
             df.write_csv(filepath)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             df.write_parquet(filepath)
-        elif suffix == ".json":
+        elif suffix == _JSON_SUFFIX:
             df.write_json(filepath)
-        elif suffix in [".jsonl", ".ndjson"]:
+        elif suffix in _JSON_LINES_SUFFIXES:
             df.write_ndjson(filepath)
-        elif suffix in [".xlsx", ".xls"]:
+        elif suffix in _EXCEL_SUFFIXES:
             df.write_excel(filepath)
         else:
             raise ValueError(f"Unsupported file type for polars: {suffix}")
@@ -173,7 +179,7 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
     elif engine == "dask":
         if suffix == ".csv":
             df.to_csv(filepath, index=False, single_file=True)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             df.to_parquet(filepath)
         else:
             raise ValueError(f"Dask doesn't support saving {suffix}")
@@ -184,9 +190,9 @@ def save_data(df: Any, filepath: Union[str, Path], engine: str = "pandas"):
             _spark_stringify_complex(df).write.mode("overwrite").option(
                 "header", True
             ).csv(target)
-        elif suffix in [".parquet", ".pq"]:
+        elif suffix in _PARQUET_SUFFIXES:
             df.write.mode("overwrite").parquet(target)
-        elif suffix in [".json", ".jsonl", ".ndjson"]:
+        elif suffix in _JSON_SUFFIXES:
             df.write.mode("overwrite").json(target)
         else:
             raise ValueError(f"PySpark doesn't support saving {suffix}")

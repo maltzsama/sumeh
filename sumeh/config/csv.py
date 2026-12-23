@@ -3,7 +3,7 @@
 import csv
 import json
 from pathlib import Path
-from typing import Any, List, Union
+from typing import Any, List
 
 from sumeh.core.rules.rule_definition import RuleDefinition
 
@@ -20,7 +20,7 @@ def _read_value(raw: str | None) -> Any:
     return RuleDefinition._parse_value(raw)
 
 
-def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
+def load_rules_csv(filepath: str | Path) -> List[RuleDefinition]:
     """Load rules from a UTF-8 CSV with field and check_type columns."""
     filepath = Path(filepath)
 
@@ -76,7 +76,7 @@ def load_rules_csv(filepath: Union[str, Path]) -> List[RuleDefinition]:
     return rules
 
 
-def save_rules_csv(rules: List[RuleDefinition], filepath: Union[str, Path]):
+def save_rules_csv(rules: List[RuleDefinition], filepath: str | Path):
     """Save validation rules to a UTF-8 CSV."""
     filepath = Path(filepath)
     with filepath.open("w", encoding="utf-8", newline="") as handle:

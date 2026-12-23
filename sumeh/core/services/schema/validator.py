@@ -13,7 +13,6 @@ from typing import (
     List,
     Optional,
     Tuple,
-    Union,
 )
 
 from sumeh.core.services.schema.models import SchemaDef, ColumnDef, SchemaReport
@@ -239,7 +238,7 @@ def _to_canonical_type(raw_type: str) -> str:
             return "datetime"
 
     # Strip brackets, ns suffix, whitespace — but keep digits for uint8/int64 etc.
-    clean = re.sub(r"[\[\]()<>,\s]|ns$", "", raw)
+    clean = re.sub(r"[\[\]()<>,\s]", "", raw.removesuffix("ns"))
     if clean.endswith("type"):
         clean = clean[:-4]
     return TYPE_MAP.get(clean, "unknown")
@@ -462,7 +461,7 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
     )
 
 
-def extract_schema(obj: Any, as_json: bool = False) -> Union[Dict[str, Any], str]:
+def extract_schema(obj: Any, as_json: bool = False) -> Dict[str, Any] | str:
     """
     Extract schema from DataFrame and convert to SchemaDef format.
 

@@ -110,10 +110,10 @@ def date_format_fail_mask(series: pd.Series, fmt: Any) -> pd.Series:
 
     ISO (default / ``%Y-%m-%d``): the value is a date, a datetime or an ISO
     string. Any other format: the whole text matches it and spells an existing
-    date (see :mod:`sumeh.core.logic.date_format`). A missing value fails.
+    date (see :mod:`sumeh.core.logic.date_format`). A missing value passes.
     """
     if is_iso_format(fmt):
-        days, invalid = calendar_days(series)
+        _, invalid = calendar_days(series)
         return invalid  # missing values pass, like the other value rules
     parsed = parse_format(fmt)  # ValueError on an unsupported pattern
 

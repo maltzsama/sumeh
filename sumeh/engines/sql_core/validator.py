@@ -6,6 +6,8 @@ Converts SQL result rows (tuples) into Sumeh ValidationResults.
 
 from typing import List, Tuple, Any, Dict, Optional
 
+import pandas as pd
+
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.models.validation import (
     ValidationLevel,
@@ -22,7 +24,7 @@ def _resolve_value(
 ) -> Optional[float]:
     """Convert a raw SQL value to float, applying NULL semantics."""
     # NaN (e.g. DuckDB's AVG over zero rows through pandas) is a missing value
-    if raw_val is not None and raw_val == raw_val:
+    if raw_val is not None and not pd.isna(raw_val):
         return float(raw_val)
     if is_row_level:
         # NULL pass rate: an empty table passes (matches pandas)

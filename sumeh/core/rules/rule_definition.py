@@ -11,7 +11,7 @@ import math
 import re
 from dataclasses import dataclass, field as dataclass_field
 from datetime import datetime, date
-from typing import Any, List, Union, Optional
+from typing import Any, List, Optional
 
 from dateutil import parser
 
@@ -51,7 +51,7 @@ class RuleDefinition:
             is evaluated on. Only supported by SQL engines.
     """
 
-    field: Union[str, List[str]]
+    field: str | List[str]
     check_type: str
     value: Any = None
     threshold: float = 1.0
@@ -263,7 +263,7 @@ class RuleDefinition:
         return value
 
     @staticmethod
-    def _parse_field(field_input: Any) -> Union[str, List[str]]:
+    def _parse_field(field_input: Any) -> str | List[str]:
         """Parse field input into string or list of strings."""
         if isinstance(field_input, list):
             if not field_input:
@@ -301,7 +301,9 @@ class RuleDefinition:
                 items = [
                     item.strip(" \"'") for item in inner.split(",") if item.strip()
                 ]
-                return items if len(items) > 1 else (items[0] if items else "")
+                if len(items) > 1:
+                    return items
+                return items[0] if items else ""
             else:
                 return inner.strip(" \"'")
 
@@ -310,7 +312,9 @@ class RuleDefinition:
             items = [
                 item.strip(" \"'") for item in field_str.split(",") if item.strip()
             ]
-            return items if len(items) > 1 else (items[0] if items else "")
+            if len(items) > 1:
+                return items
+            return items[0] if items else ""
 
         return field_str.strip(" \"'")
 
@@ -357,9 +361,9 @@ class RuleDefinition:
         return value_input
 
     @staticmethod
-    def _parse_number(value_str: str) -> Union[int, float, str]:
+    def _parse_number(value_str: str) -> int | float | str:
         """Coerce numeric strings without losing leading zeros on identifiers."""
-        if re.fullmatch(r"-?(0|[1-9][0-9]*)", value_str):
+        if re.fullmatch(r"-?(0|[1-9]\d*)", value_str, re.ASCII):
             return int(value_str)
         if "." in value_str:
             try:
@@ -370,7 +374,7 @@ class RuleDefinition:
         return value_str
 
     @staticmethod
-    def _parse_value_list(items: List[Any]) -> List[Union[int, float, str]]:
+    def _parse_value_list(items: List[Any]) -> List[int | float | str]:
         """Only coerce numbers in lists, leaving date-like labels as text."""
         return [
             RuleDefinition._parse_number(item) if isinstance(item, str) else item

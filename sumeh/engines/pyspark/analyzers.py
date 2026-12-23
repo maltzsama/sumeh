@@ -19,7 +19,7 @@ distinct key set (shared by every rule on the same key). Cardinality
 import datetime
 import math
 from functools import reduce
-from typing import Any, Dict, List, Sequence, Union
+from typing import Any, Dict, List, Sequence
 
 import sqlglot.expressions as sqlglot_exp
 from pyspark.sql import Column, DataFrame, Window
@@ -94,7 +94,7 @@ class RowAnalyzer:
         return {}
 
     @classmethod
-    def metric_field(cls, rule: RuleDefinition) -> Union[str, List[str]]:
+    def metric_field(cls, rule: RuleDefinition) -> str | List[str]:
         return rule.field
 
     @classmethod
@@ -503,7 +503,7 @@ class ValidateDateFormatAnalyzer(RowAnalyzer):
         field = str(rule.field)
         _require_columns(df, field)
         if is_iso_format(rule.value):
-            day, invalid = _calendar_day(df, field)
+            _, invalid = _calendar_day(df, field)
             return invalid  # missing values pass
         # Same anchored regex + calendar guard the SQL engines generate
         from sumeh.engines.sql_core.analyzers import format_pass_condition
