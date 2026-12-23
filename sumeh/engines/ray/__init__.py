@@ -2,7 +2,7 @@
 Ray Data Engine - ML/AI Data Quality Validation.
 
 Ray Data is the distributed data processing library for Ray ecosystem.
-Designed for ML/AI workloads with native GPU support and Python-first API.
+Designed for ML/AI workloads, with a Python-first API.
 
 ⚠️  ROW-LEVEL ONLY (No Aggregations)
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

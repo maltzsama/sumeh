@@ -79,9 +79,14 @@ def validate(
         df: Data source. Must be:
             - duckdb.DuckDBPyRelation (Native object)
             - Pandas/Polars/Arrow DataFrame (In-memory)
-            - String: NAME of an existing table in 'connection'.
+            - String: table name in 'connection', or a file DuckDB can read
+              ("data.csv", or "'dir/data.parquet'" with quotes).
         rules: Validation rules
-        connection: Optional existing connection. Required if df is a table name string.
+        connection: Optional existing connection. Required if df is a string.
+        baseline_provider: Unused.
+        table_name: Name under which a DataFrame or relation is registered.
+        bifurcate: Also build the annotated DataFrame for report.df and
+            report.split().
     """
     start_time = time.time()
     con = None

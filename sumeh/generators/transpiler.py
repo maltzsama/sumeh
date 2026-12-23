@@ -21,8 +21,8 @@ def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
 
     Example:
         >>> sql = "SELECT * FROM users LIMIT 10"
-        >>> transpile(sql, "mysql", "mssql")
-        'SELECT * FROM users OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY'
+        >>> transpile(sql, "mysql", "tsql")
+        'SELECT\nTOP 10\n  *\nFROM users'
     """
     parsed = sqlglot.parse_one(sql, read=from_dialect)
     return parsed.sql(dialect=to_dialect, pretty=True)

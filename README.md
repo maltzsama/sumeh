@@ -1,5 +1,5 @@
 [![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg?logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Build Status](https://github.com/maltzsama/sumeh/workflows/Publish%20Python%20Package/badge.svg)](https://github.com/maltzsama/sumeh/actions)
+[![Build Status](https://github.com/maltzsama/sumeh/actions/workflows/ci.yml/badge.svg)](https://github.com/maltzsama/sumeh/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-green.svg?logo=open-source-initiative&logoColor=white)](https://opensource.org/licenses/Apache-2.0)
 [![Coverage](https://codecov.io/gh/maltzsama/sumeh/branch/main/graph/badge.svg)](https://codecov.io/gh/maltzsama/sumeh)
 [![Downloads](https://img.shields.io/pypi/dm/sumeh?logo=pypi&logoColor=white)](https://pypi.org/project/sumeh/)
@@ -14,7 +14,7 @@
 
 *One API. Fifty-plus rules. Thirteen engines. Zero compromise.*
 
-[Documentation](https://maltzsama.github.io/sumeh/) · [PyPI](https://pypi.org/project/sumeh/) · [Changelog](CHANGELOG.md)
+[Documentation](https://maltzsama.github.io/sumeh/) · [PyPI](https://pypi.org/project/sumeh/) · [Changelog](https://github.com/maltzsama/sumeh/blob/main/CHANGELOG.md)
 
 ---
 ## Why Sumeh?
@@ -105,77 +105,61 @@ Field semantics are in [Defining Rules](#defining-rules); the report (`pass_rate
 
 ---
 
-## What Changed in v2.0
-
-v2.0 is a complete rewrite. The architecture is different, the API is different, and there is no dependency on cuallee.
-
-| | v1.x | v2.0 |
-|---|---|---|
-| **API style** | `validate.pandas(df, rules)` | `from sumeh import pandas; pandas.validate(df, rules)` |
-| **Return type** | `(df_errors, violations, table_summary)` tuple | `ValidationReport` object |
-| **Rule class** | `RuleDef` | `RuleDefinition` |
-| **Engines** | 6 | 13 |
-| **SQL generation** | String concatenation | SQLGlot AST, no string concatenation |
-| **PySpark bifurcation** | `.collect()` on driver | `fail_condition` Column expressions — row flagging never collects ids |
-| **cuallee dependency** | Required | Removed |
-| **Open SQL mode** | ❌ | ✅ Generate SQL without executing |
-| **Profiler** | ❌ | ✅ Column-level statistics |
-| **OpenMetadata exporter** | ❌ | ✅ Zero-SDK payload generation |
-
-> **Migrating from v1.x?** See the [Migration Guide](#migrating-from-v1x) at the bottom.
-
----
-
 ## Table of Contents
 
-- [ Sumeh DQ ](#-sumeh-dq-)
-  - [Why Sumeh?](#why-sumeh)
-  - [What is Sumeh?](#what-is-sumeh)
-  - [What Changed in v2.0](#what-changed-in-v20)
-  - [Table of Contents](#table-of-contents)
-  - [Installation](#installation)
-  - [Quickstart](#quickstart)
-  - [Engines](#engines)
-    - [Batch DataFrame Engines](#batch-dataframe-engines)
-    - [SQL Engines](#sql-engines)
-    - [Streaming \& ML Engines](#streaming--ml-engines)
-  - [Validation Rules](#validation-rules)
-    - [Completeness](#completeness)
-    - [Uniqueness](#uniqueness)
-    - [Numeric \& Comparison](#numeric--comparison)
-    - [Membership](#membership)
-    - [Pattern](#pattern)
-    - [Date](#date)
-    - [Custom SQL](#custom-sql)
-    - [Aggregations *(Table-level)*](#aggregations-table-level)
-    - [Schema](#schema)
-  - [Defining Rules](#defining-rules)
-    - [Loading from CSV](#loading-from-csv)
-  - [The ValidationReport](#the-validationreport)
-  - [Bifurcation](#bifurcation)
-  - [Open SQL Mode](#open-sql-mode)
-  - [Schema Validation](#schema-validation)
-    - [Schema Registry DDL](#schema-registry-ddl)
-    - [Extract and Validate](#extract-and-validate)
-  - [Data Profiling](#data-profiling)
-  - [OpenMetadata Integration](#openmetadata-integration)
-  - [SQL DDL Generator](#sql-ddl-generator)
-  - [CLI](#cli)
-  - [Architecture](#architecture)
-    - [Design Decisions](#design-decisions)
-  - [Migrating from v1.x](#migrating-from-v1x)
-    - [Import pattern](#import-pattern)
-    - [Rule class](#rule-class)
-    - [Working with results](#working-with-results)
-    - [cuallee](#cuallee)
-  - [Loading Rules from Databases](#loading-rules-from-databases)
-    - [PostgreSQL / MySQL (via Pandas \& SQLAlchemy)](#postgresql--mysql-via-pandas--sqlalchemy)
-    - [BigQuery (via Google Cloud Client)](#bigquery-via-google-cloud-client)
-    - [DuckDB (Native)](#duckdb-native)
-    - [Passing Rules to the Engine](#passing-rules-to-the-engine)
-    - [Rules table DDL](#rules-table-ddl)
-  - [Contributing](#contributing)
-  - [License](#license)
+- [Why Sumeh?](#why-sumeh)
+- [What is Sumeh?](#what-is-sumeh)
+- [Table of Contents](#table-of-contents)
+- [Installation](#installation)
+- [Quickstart](#quickstart)
+- [Engines](#engines)
+  - [Batch DataFrame Engines](#batch-dataframe-engines)
+  - [SQL Engines](#sql-engines)
+  - [Streaming \& ML Engines](#streaming--ml-engines)
+- [Validation Rules](#validation-rules)
+  - [Completeness](#completeness)
+  - [Uniqueness](#uniqueness)
+  - [Numeric \& Comparison](#numeric--comparison)
+  - [Membership](#membership)
+  - [Pattern](#pattern)
+  - [Date](#date)
+  - [Custom SQL](#custom-sql)
+  - [Aggregations *(Table-level)*](#aggregations-table-level)
+  - [Schema](#schema)
+- [Defining Rules](#defining-rules)
+  - [Column names](#column-names)
+  - [Loading from CSV](#loading-from-csv)
+- [The ValidationReport](#the-validationreport)
+- [Bifurcation](#bifurcation)
+- [Open SQL Mode](#open-sql-mode)
+- [Schema Validation](#schema-validation)
+  - [Schema Registry DDL](#schema-registry-ddl)
+  - [Extract and Validate](#extract-and-validate)
+  - [As a rule](#as-a-rule)
+- [Data Profiling](#data-profiling)
+- [OpenMetadata Integration](#openmetadata-integration)
+- [SQL DDL Generator](#sql-ddl-generator)
+- [CLI](#cli)
+- [Architecture](#architecture)
+  - [Design Decisions](#design-decisions)
+- [Upgrading to 3.5](#upgrading-to-35)
+  - [Column names in 3.5](#column-names-in-35)
+  - [Other behavior changes](#other-behavior-changes)
+  - [Requirements](#requirements)
+- [Migrating from v1.x](#migrating-from-v1x)
+  - [Import pattern](#import-pattern)
+  - [Rule class](#rule-class)
+  - [Working with results](#working-with-results)
+  - [cuallee](#cuallee)
+- [Loading Rules from Databases](#loading-rules-from-databases)
+  - [PostgreSQL / MySQL (via Pandas \& SQLAlchemy)](#postgresql--mysql-via-pandas--sqlalchemy)
+  - [BigQuery (via Google Cloud Client)](#bigquery-via-google-cloud-client)
+  - [DuckDB (Native)](#duckdb-native)
+  - [Passing Rules to the Engine](#passing-rules-to-the-engine)
+  - [Rules table DDL](#rules-table-ddl)
+- [Contributing](#contributing)
+  - [Releasing](#releasing)
+- [License](#license)
 
 ---
 
@@ -186,25 +170,25 @@ v2.0 is a complete rewrite. The architecture is different, the API is different,
 pip install sumeh
 
 # Batch DataFrame Engines
-pip install sumeh[polars]       # Polars
-pip install sumeh[pyspark]      # Apache Spark
-pip install sumeh[dask]         # Dask
+pip install "sumeh[polars]"     # Polars
+pip install "sumeh[pyspark]"    # Apache Spark
+pip install "sumeh[dask]"       # Dask
 
 # SQL Engines
-pip install sumeh[duckdb]       # DuckDB
-pip install sumeh[bigquery]     # Google BigQuery
-pip install sumeh[snowflake]    # Snowflake
-pip install sumeh[redshift]     # Amazon Redshift
-pip install sumeh[athena]       # Amazon Athena
-pip install sumeh[trino]        # Trino
-pip install sumeh[doris]        # Apache Doris
+pip install "sumeh[duckdb]"     # DuckDB
+pip install "sumeh[bigquery]"   # Google BigQuery
+pip install "sumeh[snowflake]"  # Snowflake
+pip install "sumeh[redshift]"   # Amazon Redshift
+pip install "sumeh[athena]"     # Amazon Athena
+pip install "sumeh[trino]"      # Trino
+pip install "sumeh[doris]"      # Apache Doris
 
 # Streaming & ML Engines
-pip install sumeh[pyflink]      # Apache Flink
-pip install sumeh[ray]          # Ray Data
+pip install "sumeh[pyflink]"    # Apache Flink
+pip install "sumeh[ray]"        # Ray Data
 
 # Example: Installing multiple engines at once
-pip install sumeh[polars,duckdb,bigquery]
+pip install "sumeh[polars,duckdb,bigquery]"
 
 ```
 
@@ -256,7 +240,7 @@ bad_df.to_csv("quarantine_customers.csv", index=False)
 
 ## Engines
 
-Sumeh ships **thirteen engines** across three tiers, plus `sql_core`, the generic SQL compiler they share. Every engine exposes a `validate()` function that returns the same `ValidationReport`; what differs is the first arguments (a DataFrame, a table name plus a connection, ...), listed in the tables below.
+Sumeh ships **thirteen engines** across three tiers, plus `sql_core`, the compiler the SQL engines share. Every engine exposes a `validate()` function; what differs is the arguments (a DataFrame, a table name plus a connection, ...), listed in the tables below. All of them return a `ValidationReport` except PyFlink (see [Streaming & ML Engines](#streaming--ml-engines)).
 
 ### Batch DataFrame Engines
 
@@ -287,9 +271,12 @@ All SQL engines share the `sql_core` compiler. Queries are built as SQLGlot AST 
 | Engine | Import | Notes |
 |--------|--------|-------|
 | **PyFlink** | `from sumeh import pyflink` | Unbounded streams; row-level rules only |
-| **Ray Data** | `from sumeh import ray`    | ML/AI pipelines; GPU acceleration |
+| **Ray Data** | `from sumeh import ray` | ML/AI pipelines; row-level rules only |
 
-> **Streaming note:** Table-level aggregation rules (`has_mean`, `has_cardinality`, etc.) require a full dataset. They are not compatible with unbounded streaming sources.
+Neither engine runs table-level rules (`has_mean`, `has_cardinality`, etc.), which need the full dataset, and neither supports rule `filter`s. Both also lack uniqueness rules, `validate_date_format` and `satisfies`; Ray Data lacks `is_equal_than` and PyFlink lacks `are_complete`.
+
+- **Ray Data** returns a `ValidationReport` with `ERROR` for the rules it cannot run. It has no annotated DataFrame, so `report.df` is `None`.
+- **PyFlink** returns a `ValidatedFlinkTable` (the input table plus a `_dq_errors` column), not a `ValidationReport`. Rules it cannot run are **silently left out** of the query, so check your rule list against this list.
 
 Each engine has its own `validate()` signature, because the data lives in different places:
 
@@ -297,11 +284,11 @@ Each engine has its own `validate()` signature, because the data lives in differ
 |--------|------|
 | Pandas, Polars, PySpark, Dask | `validate(df, rules)` |
 | Ray Data | `validate(ds, rules)` with a `ray.data.Dataset` |
-| PyFlink | `validate(table_env, rules, table_name)` with a `StreamTableEnvironment`; you handle execution and sinks |
-| DuckDB | `validate(df, rules, connection=None, table_name="dataset", bifurcate=False)`; `df` is a DataFrame, a file path, a relation or a table name registered on `connection` |
+| PyFlink | `validate(table_env, rules, table_name)` with a `StreamTableEnvironment`; returns a `ValidatedFlinkTable`, and you handle execution and sinks |
+| DuckDB | `validate(df, rules, connection=None, table_name="dataset", bifurcate=False)`; `df` is a DataFrame, a DuckDB relation, or a string read as a table name (`connection` required). A file works as `"data.csv"` or, with a directory, quoted: `"'data/orders.parquet'"` |
 | BigQuery | `validate(table_id, rules, client=None, project_id=None, location=None)` |
 | Snowflake, Redshift, Trino, Doris | `validate(table_name, rules, connection)` with a DB-API connection |
-| Athena | `validate(table_name, rules, client, s3_output_location, database="default")` with a boto3 Athena client |
+| Athena | `validate(table_name, rules, client, s3_output_location, database="default", poll_interval=1, max_wait=300)` with a boto3 Athena client |
 
 <!-- skip-test: needs warehouse credentials and clusters -->
 ```python
@@ -354,33 +341,32 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 | --- | --- | :---: | :---: |
 | **Core** | Pandas · PySpark · Polars · DuckDB · Dask · BigQuery | ✅ | ✅ |
 | **SQL** | Snowflake · Redshift · Athena · Trino · Doris | ✅ | ✅ |
-| **Streaming** | PyFlink · Ray Data | ✅ row-level only | ❌ |
+| **Streaming** | PyFlink · Ray Data | ✅ most row-level rules | ❌ |
 
-> Table-level aggregation rules (`has_mean`, `has_cardinality`, etc.) require a
-> complete dataset scan and cannot run on unbounded streaming sources.
+In the tables below, **core** is the first group, **SQL** the second and **stream** the third. A `⚠️` note names the only engines of a group that run the rule.
 
 ### Completeness
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
 | `is_complete` | Checks that field has no null values | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `are_complete` | Checks that multiple fields have no null values | ROW | core ✅ · SQL ✅ · stream ✅ |
+| `are_complete` | Checks that multiple fields have no null values | ROW | core ✅ · SQL ✅ · stream ⚠️ Ray only |
 
 ### Uniqueness
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
-| `is_unique` | Checks that field values are unique | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `are_unique` | Checks that combination of fields is unique | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `is_primary_key` | Alias for is_unique *(alias: `is_unique`)* | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `is_composite_key` | Alias for are_unique *(alias: `are_unique`)* | ROW | core ✅ · SQL ✅ · stream ✅ |
+| `is_unique` | Checks that field values are unique | ROW | core ✅ · SQL ✅ · stream — |
+| `are_unique` | Checks that combination of fields is unique | ROW | core ✅ · SQL ✅ · stream — |
+| `is_primary_key` | Alias for is_unique *(alias: `is_unique`)* | ROW | core ✅ · SQL ✅ · stream — |
+| `is_composite_key` | Alias for are_unique *(alias: `are_unique`)* | ROW | core ✅ · SQL ✅ · stream — |
 
 ### Numeric & Comparison
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
 | `is_equal` | Checks if value equals specified threshold | ROW | core ✅ · SQL ✅ · stream ✅ |
-| `is_equal_than` | Checks if value equals another column | ROW | core ✅ · SQL ✅ · stream ✅ |
+| `is_equal_than` | Checks if value equals another column | ROW | core ✅ · SQL ✅ · stream ⚠️ PyFlink only |
 | `is_between` | Checks if value is within range | ROW | core ✅ · SQL ✅ · stream ✅ |
 | `is_greater_than` | Checks if value > threshold | ROW | core ✅ · SQL ✅ · stream ✅ |
 | `is_less_than` | Checks if value < threshold | ROW | core ✅ · SQL ✅ · stream ✅ |
@@ -441,24 +427,24 @@ Sumeh ships **54 rules** across 9 categories. The single source of truth is
 
 ### Aggregations *(Table-level)*
 
-> These check a single metric across the full column. A rule passes when the measured value equals `value` exactly, or is within `tolerance` of it when `tolerance` is set (relative, so `0.1` means ±10%; absolute when `value` is `0`). `threshold` on a table-level rule is deprecated and only kept as a fallback for `tolerance`. **Not compatible with unbounded streaming sources** (PyFlink, Ray Data).
+> These check a single metric across the full column. A rule passes when the measured value equals `value` exactly, or is within `tolerance` of it when `tolerance` is set (relative, so `0.1` means ±10%; absolute when `value` is `0`). `threshold` on a table-level rule is deprecated and only kept as a fallback for `tolerance`. PyFlink and Ray Data do not run these rules.
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
-| `has_min` | Validates column minimum value | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_max` | Validates column maximum value | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_sum` | Validates column sum | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_mean` | Validates column average/mean | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_std` | Validates column standard deviation | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_cardinality` | Validates number of distinct values | TABLE | core ✅ · SQL ⚠️ table-level · stream — |
-| `has_entropy` | Validates the Shannon entropy (bits) of the non-null values of a column | TABLE | core ✅ · SQL — · stream — |
+| `has_min` | Validates column minimum value | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_max` | Validates column maximum value | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_sum` | Validates column sum | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_mean` | Validates column average/mean | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_std` | Validates column standard deviation | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_cardinality` | Validates number of distinct values | TABLE | core ✅ · SQL ✅ · stream — |
+| `has_entropy` | Validates the Shannon entropy (bits) of the non-null values of a column | TABLE | core ⚠️ pandas, Polars, PySpark, Dask only · SQL — · stream — |
 | `has_infogain` | Validates information gain metric. **Not implemented on any engine**: information gain needs a target column, which a rule cannot express | TABLE | core — · SQL — · stream — |
 
 ### Schema
 
 | Rule | Description | Level | Engine coverage |
 | --- | --- | --- | --- |
-| `validate_schema` | Validates the DataFrame schema against the one in `value` (see [Schema](#schema)) | TABLE | core ✅ · SQL — · stream — |
+| `validate_schema` | Validates the DataFrame schema against the one in `value` (see [Schema](#schema)) | TABLE | core ⚠️ pandas, Polars, PySpark, Dask only · SQL — · stream — |
 
 ---
 
@@ -468,14 +454,14 @@ Rules are `RuleDefinition` dataclasses (`from sumeh.core.rules.rule_definition i
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `field` | `str \| list[str]` | Column(s) to validate. Use a list for multi-column rules. |
+| `field` | `str \| list[str]` | Exact name of the column to validate, not a SQL expression (see [Column names](#column-names)). Use a list for multi-column rules. |
 | `check_type` | `str` | Rule identifier from the manifest |
 | `value` | `Any` | The rule parameter: expected value for aggregations, regex for `has_pattern`, `[min, max]` for `is_between` and `is_date_between`, the list of values for `is_contained_in` / `not_contained_in`, a SQL condition for `satisfies`, a `strftime` format for `validate_date_format`, the expected schema (`{column: type}` dict, JSON or `SchemaDef`) for `validate_schema` |
 | `threshold` | `float` | Row-level rules only: minimum pass rate (0.0–1.0). Default `1.0`. |
 | `tolerance` | `float \| None` | Table-level rules only: allowed deviation from `value`, relative (`0.1` = ±10%) or absolute when the expected value is `0`. `None` (default) means an exact match. Using `threshold` for this is deprecated. |
 | `execute` | `bool` | `False` skips the rule without removing it; it is reported with status `SKIPPED` |
 | `id` | `str` | Stable rule identifier shown as `rule_id` in results and `_dq_errors`. Derived from the rule content when omitted, so it is never empty. CSV/dict sources may use an `id` or `rule_id` column. |
-| `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter. |
+| `filter` | `str` | SQL boolean expression restricting the rows a rule applies to (e.g. `"country = 'BR'"`). SQL engines only (DuckDB, BigQuery, Snowflake, ...); DataFrame engines (pandas, polars, dask, pyspark, ray) return an `ERROR` result for such a rule instead of ignoring the filter; PyFlink leaves the rule out. |
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -503,6 +489,37 @@ RuleDefinition(field="email", check_type="is_complete", id="br_email_complete", 
 
 The behaviour every engine shares (NULL handling in value rules, regex search semantics, uniqueness, date rules and the "today" clock) is specified in [Rules & Definitions: Semantics](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
 
+### Column names
+
+`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list. Two engines are more limited: PySpark returns an `ERROR` for names that contain a dot, and PyFlink supports only plain names (letters, digits and `_`).
+
+To check something that is not a plain column, such as a field inside a struct, write the condition in SQL with `satisfies`:
+
+```python
+import duckdb
+from sumeh import duckdb as sumeh_duckdb
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+conn = duckdb.connect()
+conn.execute("""
+    CREATE TABLE customers AS
+    SELECT {'city': 'Recife'} AS address, 10 AS "order.total"
+""")
+
+rules = [
+    # A column whose name contains a dot
+    RuleDefinition(field="order.total", check_type="is_positive"),
+    # The field `city` of the struct column `address`
+    RuleDefinition(field="address", check_type="satisfies", value="address.city IS NOT NULL"),
+]
+report = sumeh_duckdb.validate("customers", rules, connection=conn)
+assert report.ok
+```
+
+`satisfies` fails the rows where the condition is `NULL`. For the other checks (uniqueness, aggregations), create a view that exposes the value as a column.
+
+`RuleDefinition.from_dict` parses text more leniently: see the [full specification](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
+
 ### Loading from CSV
 
 ```csv
@@ -524,13 +541,13 @@ rules = load_rules_csv("rules.csv")
 ```
 
 Rules CSV files use UTF-8, accept a BOM, and match headers without case or surrounding spaces. The `field` and `check_type` columns are required.
-Values are parsed to the right Python type (number, JSON list, date). Use JSON-quoted text for strings such as numeric-looking codes that should stay text. Bare integer codes with leading zeros also stay text. The optional `execute` column preserves disabled rules across saves. Lists must be valid JSON, so strings inside them use double quotes (escaped as `""` in CSV). Multi-column fields use the `"[col1,col2]"` notation. `tolerance`, `id` (or `rule_id`) and `filter` are optional columns.
+Values are parsed to a Python type (number, boolean, list, date). `true` and `false` become booleans. Use JSON-quoted text (`"""5"""` in the file) for strings that would otherwise be converted; integer codes with leading zeros (`007`) stay text without quotes. The optional `execute` column preserves disabled rules across saves. Lists must be valid JSON, so strings inside them use double quotes (escaped as `""` in CSV). Multi-column fields use the `"[col1,col2]"` notation. `tolerance`, `id` (or `rule_id`) and `filter` are optional columns.
 
 ---
 
 ## The ValidationReport
 
-Every `validate()` call returns a `ValidationReport`. This is the core object of v2.0.
+`validate()` returns a `ValidationReport` on every engine except PyFlink.
 
 ```python
 import pandas as pd
@@ -647,7 +664,7 @@ good_df.write.parquet("s3://bucket/clean/")
 bad_df.write.parquet("s3://bucket/quarantine/")
 ```
 
-Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates: on DuckDB a NULL value counts as a failure, exactly as in the rule's pass rate; uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected. All metrics that are aggregates over the input (completeness, value predicates, patterns, dates, min/max/sum/mean/std) and the total row count are computed in a single `df.agg(...)` job, so the number of Spark jobs does not grow with the number of rules. Uniqueness rules (`is_unique`, `are_unique`, `is_primary_key`, `is_composite_key`) need a `groupBy` and cost one extra job per distinct key set, and all `has_cardinality` rules together share one more.
+Every row lands in exactly one of `good_df` / `bad_df`. A row is flagged by each failing row-level rule it violates, with the same NULL handling as the rule's pass rate (see [Semantics](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics)); uniqueness rules flag every row that shares its key with another row. On PySpark the flagging uses the same Column condition as the metric (`fail_condition`), with no row ids collected. All metrics that are aggregates over the input (completeness, value predicates, patterns, dates, min/max/sum/mean/std) and the total row count are computed in a single `df.agg(...)` job, so the number of Spark jobs does not grow with the number of rules. Uniqueness rules (`is_unique`, `are_unique`, `is_primary_key`, `is_composite_key`) need a `groupBy` and cost one extra job per distinct key set, and all `has_cardinality` rules together share one more.
 
 > Aggregation rules (`has_mean`, `has_cardinality`, etc.) are table-level checks: they are evaluated and reported, but they have no row-level counterpart and do not affect which rows end up in `bad_df`.
 
@@ -681,6 +698,8 @@ print(rule_ids)  # the rule ids, in the same order as the columns
 
 Each SQL engine also exposes `get_validation_sql(rules, table_name, global_filter=None)` for its own dialect, for example `from sumeh import bigquery; bigquery.get_validation_sql(rules, "bronze.stg_transactions")`.
 
+`compile_rules_to_sql` does not filter the list: rules with `execute=False` are included, and rules that have no SQL implementation are left out.
+
 All SQL is built through SQLGlot's AST: no string concatenation and full dialect normalization. Table names are validated and rendered through SQLGlot. The `satisfies` rule and rule `filter`s accept SQL written by the caller; sanitizing it stays the caller's responsibility.
 
 ---
@@ -694,18 +713,18 @@ Validate the structure of a DataFrame against a schema stored in any supported b
 ```sql
 CREATE TABLE schema_registry (
     id            INTEGER PRIMARY KEY,
-    environment   VARCHAR(50),     -- 'prod', 'staging', 'dev'
-    source_type   VARCHAR(50),     -- 'bigquery', 'mysql', etc.
-    database_name VARCHAR(100),
-    catalog_name  VARCHAR(100),    -- Databricks Unity Catalog
-    schema_name   VARCHAR(100),    -- PostgreSQL schema
-    table_name    VARCHAR(100),
-    field         VARCHAR(100),
-    data_type     VARCHAR(50),
-    nullable      BOOLEAN,
+    environment   VARCHAR(50)  NOT NULL,  -- 'prod', 'staging', 'dev'
+    source_type   VARCHAR(50)  NOT NULL,  -- 'bigquery', 'mysql', etc.
+    database_name VARCHAR(255) NOT NULL,
+    catalog_name  VARCHAR(255),           -- Databricks Unity Catalog
+    schema_name   VARCHAR(255),           -- PostgreSQL schema
+    table_name    VARCHAR(255) NOT NULL,
+    field         VARCHAR(255) NOT NULL,
+    data_type     VARCHAR(100) NOT NULL,
+    nullable      BOOLEAN      DEFAULT TRUE,
     max_length    INTEGER,
     comment       TEXT,
-    created_at    TIMESTAMP,
+    created_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
     updated_at    TIMESTAMP
 );
 ```
@@ -743,7 +762,7 @@ if not schema_report.passed:
 
 ### As a rule
 
-The same check runs inside `validate(df, rules)` as the table-level rule `validate_schema` (pandas, polars, dask and pyspark). `value` is the expected schema: a `SchemaDef` (use `strict=True` to also fail on extra columns), a `{column: type}` dict, or the JSON of one. It passes when every expected column is present with the expected type, nullability and comment; sumeh's own `_dq_errors` column is ignored.
+The same check runs inside `validate(df, rules)` as the table-level rule `validate_schema` (pandas, polars, dask and pyspark). `value` is the expected schema: a `SchemaDef` (use `strict=True` to also fail on extra columns), a `{column: type}` dict, or the JSON of one. It passes when every expected column is present with the expected type, nullability and comment; sumeh's own `_dq_errors` column is ignored. pandas, Polars and Dask columns are always treated as nullable, so `"nullable": False` fails there.
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -778,7 +797,7 @@ for col, col_stats in stats["column_profiles"].items():
     print(f"{col}: nulls={col_stats['null_count']}, distinct={col_stats['distinct_count']}, mean={col_stats.get('mean')}")
 ```
 
-`DataProfiler.profile(df, engine_module, sample_size=None)` runs on Pandas, Polars, PySpark, Dask and Ray; pass `sample_size=0.1` to profile a 10% sample. The output is directly consumable by the OpenMetadata exporter, see below.
+`DataProfiler.profile(df, engine_module, sample_size=None)` runs on Pandas, Polars, PySpark and Dask; pass `sample_size=0.1` to profile a 10% sample. The output is directly consumable by the OpenMetadata exporter, see below.
 
 ---
 
@@ -912,7 +931,7 @@ sumeh validate data.csv rules.csv
 sumeh validate data.csv rules.csv --engine polars
 sumeh validate data.csv rules.csv --engine duckdb --format json
 
-# Save clean and quarantine splits
+# Save clean and quarantine splits (not with --engine dask)
 sumeh validate data.csv rules.csv \
   --output     clean_data.csv \
   --quarantine quarantine_data.csv
@@ -924,7 +943,7 @@ sumeh validate data.csv rules.csv --fail-on-error
 sumeh sql rules.csv --table bronze.orders --dialect bigquery
 sumeh sql rules.csv --table bronze.orders --dialect snowflake --output validation.sql
 
-# DDL generation (rules, schema_registry or all)
+# DDL generation (rules, schema_registry or all); --schema defaults to "public"
 sumeh ddl rules --dialect postgres
 sumeh ddl schema_registry --dialect bigquery
 sumeh ddl all --dialect postgres --schema dq_framework --output tables.sql
@@ -949,7 +968,9 @@ sumeh/
 │   ├── logic/
 │   │   └── comparators.py      # Constraint classes per category
 │   ├── services/
-│   │   └── profiler/           # Column-level statistics
+│   │   ├── profiler/           # Column-level statistics
+│   │   └── schema/             # Schema extraction and validation
+│   ├── clock.py                # "today" used by the date rules
 │   └── io.py                   # load_data / save_data helpers
 │
 ├── engines/
@@ -973,7 +994,7 @@ sumeh/
 │   ├── pyflink/                # PyFlink streaming UDF engine
 │   └── ray/                    # Ray Data ML engine
 │
-├── config/                     # Rule loading backends
+├── config/                     # CSV rule loading
 ├── exporters/
 │   └── openmetadata.py         # Zero-SDK OpenMetadata payload generator
 ├── generators/
@@ -1001,7 +1022,68 @@ sanitization is the caller's responsibility, as with any parameterized query lay
 
 ---
 
+## Upgrading to 3.5
+
+### Column names in 3.5
+
+**`field` is now the exact name of the column.** Up to 3.4, Sumeh split it at commas and removed quotes and spaces around it, and the SQL engines then parsed it as SQL. Rules that use plain column names, lists or the `"[col1,col2]"` notation do not change. Check your rules for the cases below.
+
+On every engine, for rules built with `RuleDefinition(...)` or loaded with `load_rules_csv` (`RuleDefinition.from_dict` still parses these as before):
+
+| `field` in your rule | Up to 3.4 | From 3.5 | Write instead |
+|---|---|---|---|
+| `"a,b"` | The columns `a` and `b` | One column named `a,b` | `["a", "b"]` in Python, `"[a,b]"` in CSV |
+| `'"my col"'` (quotes inside the text) | The column `my col` | A column whose name includes the quotes | `my col` |
+| `"email "` (space at either end) | The column `email` | A column whose name includes the space | `email` |
+
+On the SQL engines (DuckDB, BigQuery, Snowflake, Redshift, Athena, Trino and Doris), however the rule was loaded:
+
+| `field` in your rule | Up to 3.4 | From 3.5 | Write instead |
+|---|---|---|---|
+| `address.city` (struct field) | The field `city` of `address` | One column named `address.city` | `satisfies` with `address.city IS NOT NULL`, or a view |
+| `orders.amount` (qualified column) | The column `amount` | One column named `orders.amount` | `amount` |
+
+The SQL cases also apply to the column named in the `value` of `is_equal_than`. `filter` and `satisfies` are still SQL. An affected rule normally comes back as `ERROR` because the column does not exist, so run your rules once after upgrading and look at `report.errors`. See [Column names](#column-names).
+
+### Other behavior changes
+
+| What | Up to 3.4 | From 3.5 | What to do |
+|---|---|---|---|
+| `value` `007`, `+5` or `1_000` in CSV or `from_dict` | The number `7`, `5` or `1000` | Text, so it does not match numbers (`ERROR` on Polars) | Write `7`, `5`, `1000` |
+| `true` / `false` (also in lists) in a CSV `value` | The text `"true"` | A boolean | For text, write `"""true"""` or `"[""true"", ""false""]"` |
+| `threshold` outside 0–1 (e.g. `95`) in CSV or `from_dict` | Accepted | `ValueError` when loading | Write `0.95` |
+| `is_in`, `not_in` and the `contained_in` rules on SQL engines | A string `value` was matched character by character; `None` in a `not_in` list failed every row | A scalar `value` is an `ERROR`; `None` in the list is ignored | Pass a list |
+| `validate_date_format` on SQL engines | `value` was ignored (ISO-like dates only) and `NULL` failed | The format is applied and `NULL` passes | Add `is_complete` to reject `NULL` |
+| Year `0000` in date rules (Polars, DuckDB) | Passed | Fails | |
+| `satisfies` on BigQuery or Doris | `"x"` was a column name | `"x"` is a string, as in that dialect | Quote names with backticks |
+| `satisfies` with `REGEXP` / `REGEXP_LIKE` on Snowflake | Matched anywhere in the text | Must match the whole text | Wrap the pattern in `.*` |
+| `has_sum` of no values on DuckDB (empty or all `NULL`) | `FAIL` when `0` was expected | The sum is `0` | |
+| Numeric rules on Dask string columns | Some returned a result | `ERROR` | See [Dask](#dask-object-columns-holding-bool-decimal-or-mixed-values) |
+| `field` of a multi-column result | `"['k', 's']"` | `"k,s"` | Update code that reads it |
+| OpenMetadata export | Checks without an equivalent were exported as not-null tests | They are listed in `unsupported`, and test case names use the rule id | See [OpenMetadata Integration](#openmetadata-integration) |
+
+### Requirements
+
+Python 3.10 is no longer supported. Minimum versions went up for `pandas` (2.2.2), `sqlglot` (27.14.0), `dask` (2026.1.0), `ray` (2.57.0), `snowflake-connector-python` (4.8.1), `redshift-connector` (2.1.14) and `trino` (0.341.0).
+
+---
+
 ## Migrating from v1.x
+
+v2.0 was a complete rewrite, with a different architecture and API.
+
+| | v1.x | v2.0 |
+|---|---|---|
+| **API style** | `validate.pandas(df, rules)` | `from sumeh import pandas; pandas.validate(df, rules)` |
+| **Return type** | `(df_errors, violations, table_summary)` tuple | `ValidationReport` object |
+| **Rule class** | `RuleDef` | `RuleDefinition` |
+| **Engines** | 6 | 13 |
+| **SQL generation** | String concatenation | SQLGlot AST, no string concatenation |
+| **PySpark bifurcation** | `.collect()` on driver | `fail_condition` Column expressions — row flagging never collects ids |
+| **cuallee dependency** | Required | Removed |
+| **Open SQL mode** | ❌ | ✅ Generate SQL without executing |
+| **Profiler** | ❌ | ✅ Column-level statistics |
+| **OpenMetadata exporter** | ❌ | ✅ Zero-SDK payload generation |
 
 ### Import pattern
 
@@ -1056,7 +1138,7 @@ The `cuallee` backend has been removed. v2.0 has its own validation engine built
 
 ## Loading Rules from Databases
 
-In Sumeh v2.0, the built-in database connectors (`get_rules_config`) have been removed to keep the core library lightweight and give you full control over connection management.
+Since v2.0, the built-in database connectors (`get_rules_config`) have been removed to keep the core library lightweight and give you full control over connection management.
 
 You now load rule configurations using standard Python data libraries (like Pandas, SQLAlchemy, or DuckDB) and map each row with `RuleDefinition.from_dict`. Unlike `RuleDefinition(**row)`, `from_dict` accepts the extra columns of the rules table (`environment`, `table_name`, `created_at`, ...; they are kept in `rule.metadata`), reads `rule_id` or `id`, and parses string values such as `"[18, 120]"`.
 
@@ -1182,7 +1264,7 @@ One-time repository setup: enable "Allow GitHub Actions to create and approve pu
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](https://github.com/maltzsama/sumeh/blob/main/LICENSE).
 
 ---
 

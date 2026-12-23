@@ -23,7 +23,6 @@ Example - Execute (Pure SQL):
     >>>
     >>> report = sumeh_snowflake.validate("analytics.public.users", rules, conn)
     >>> print(f"Pass rate: {report.pass_rate:.2%}")
-    >>> report.explain()
 
 Example - Generate SQL (Open SQL):
     >>> sql = sumeh_snowflake.get_validation_sql(

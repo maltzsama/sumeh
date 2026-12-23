@@ -89,7 +89,6 @@ def validate(
         >>>
         >>> report = sumeh_snowflake.validate("analytics.public.users", rules, conn)
         >>> print(report.generated_sql)
-        >>> report.explain()
         >>>
         >>> # Works with Snowpark Connect for Spark too!
         >>> # Just use PySpark engine with snowpark_connect session

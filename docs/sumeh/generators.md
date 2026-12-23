@@ -15,7 +15,7 @@ The `SQLGenerator` class automatically generates `CREATE TABLE` statements optim
 
 `SQLGenerator.list_dialects()` returns the 17 supported dialects: athena, bigquery, clickhouse, databricks, duckdb, hive, mysql, oracle, postgres, presto, redshift, snowflake, spark, sqlite, teradata, trino and tsql (the aliases `postgresql`, `mssql` and `sqlserver` are accepted).
 
-Types, auto-increment and defaults are translated for every dialect. These dialects also accept extra keyword arguments:
+Types and defaults are translated to each dialect. The auto-increment clause is not: several outputs (BigQuery and Athena among them) keep `AUTO_INCREMENT`, so review the DDL before running it. These dialects also accept extra keyword arguments:
 
 | Dialect | Options |
 |---------|---------|

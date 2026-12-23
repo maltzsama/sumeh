@@ -3,14 +3,17 @@ DuckDB Engine - SQL-based validation with DuckDB.
 
 Executes validation rules directly in DuckDB, supporting:
 - In-memory DataFrames (Pandas, Polars, Arrow)
-- File paths (Parquet, CSV, JSON)
+- Files (Parquet, CSV, JSON), named like a table
 - External tables (if connection is shared)
 
 Example:
     >>> from sumeh import duckdb as sumeh_duckdb
     >>>
-    >>> # Validate a Parquet file
-    >>> report = sumeh_duckdb.validate("data/users.parquet", rules)
+    >>> # Validate a Parquet file (quoted inside the string because of the "/")
+    >>> import duckdb
+    >>> report = sumeh_duckdb.validate(
+    ...     "'data/users.parquet'", rules, connection=duckdb.connect()
+    ... )
     >>>
     >>> # Validate a Pandas DataFrame
     >>> import pandas as pd

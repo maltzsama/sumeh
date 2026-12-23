@@ -96,7 +96,6 @@ def validate(
         ...     database="default"
         ... )
         >>> print(report.generated_sql)
-        >>> report.explain()
     """
     start_time = time.time()
 

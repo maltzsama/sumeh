@@ -6,9 +6,9 @@ Sumeh supports **13 execution engines** across three tiers (plus `sql_core`, the
 
 ## What are Engines?
 
-Engines are adapters that allow Sumeh to work with different DataFrame and SQL implementations. Each engine exposes a `validate()` function that returns the same `ValidationReport`, and is optimized for different use cases and scales. The arguments differ with where the data lives: see [Engine signatures](#engine-signatures).
+Engines are adapters that allow Sumeh to work with different DataFrame and SQL implementations. Each engine exposes a `validate()` function, and is optimized for different use cases and scales. All of them return a `ValidationReport` except PyFlink, which returns a `ValidatedFlinkTable`. The arguments differ with where the data lives: see [Engine signatures](#engine-signatures).
 
-In v2.0, Sumeh uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
+Sumeh uses a **namespace-first API**. You explicitly import the engine you want to use. This provides perfect IDE autocomplete and avoids hidden runtime routing.
 
 ```python
 from sumeh import pandas
@@ -44,13 +44,13 @@ report = pandas.validate(df, rules)
 | --- | --- |
 | Pandas, Polars, PySpark, Dask | `validate(df, rules)` |
 | Ray Data | `validate(ds, rules)` |
-| PyFlink | `validate(table_env, rules, table_name)` |
+| PyFlink | `validate(table_env, rules, table_name)`, returns a `ValidatedFlinkTable` |
 | DuckDB | `validate(df, rules, connection=None, table_name="dataset", bifurcate=False)` |
 | BigQuery | `validate(table_id, rules, client=None, project_id=None, location=None)` |
 | Snowflake, Redshift, Trino, Doris | `validate(table_name, rules, connection)` |
-| Athena | `validate(table_name, rules, client, s3_output_location, database="default")` |
+| Athena | `validate(table_name, rules, client, s3_output_location, database="default", poll_interval=1, max_wait=300)` |
 
-`report.split()` is available on Pandas, Polars, PySpark and DuckDB (`bifurcate=True`). Dask returns the metrics but no validated DataFrame. The semantics shared by every engine are in [Rules & Definitions](../core/rules.md#semantics).
+`report.split()` is available on Pandas, Polars, PySpark and DuckDB (`bifurcate=True`). Dask returns the metrics but no validated DataFrame. PyFlink and Ray Data run a subset of the row-level rules; see [Streaming & ML Engines](https://github.com/maltzsama/sumeh/blob/main/README.md#streaming--ml-engines). The semantics shared by every engine are in [Rules & Definitions](../core/rules.md#semantics).
 
 ---
 
@@ -175,7 +175,7 @@ report = sumeh_duckdb.validate("data.csv", rules, connection=conn)
 
 ```
 
-`df` can be a DataFrame, a file path (Parquet, CSV, JSON), a relation or a table name registered on the connection. Pass `bifurcate=True` to enable `report.split()`.
+`df` can be a DataFrame, a DuckDB relation or a string. A string is read as a table name and needs `connection`; DuckDB also reads a file named that way (Parquet, CSV, JSON): `"data.csv"`, or quoted when it has a directory, `"'data/orders.parquet'"`. Pass `bifurcate=True` to enable `report.split()`.
 
 **Pros:** Extremely fast for analytics, SQL support, columnar
 
@@ -247,10 +247,9 @@ sumeh validate data.csv rules.csv --engine duckdb
 Pandas, Polars, PySpark and DuckDB support bifurcation (`report.split()`). Take advantage of lazy execution where available:
 
 ```python
-# Polars (Lazy)
-df = pl.scan_csv("data/*.csv")  
-df = df.filter(pl.col("age") > 18) 
-report = sumeh_polars.validate(df, rules)  # Triggers execution
+# Polars: build the query lazily, then collect (validate() takes a DataFrame)
+df = pl.scan_csv("data/*.csv").filter(pl.col("age") > 18).collect()
+report = sumeh_polars.validate(df, rules)
 good_df, bad_df = report.split()
 
 # Dask (Lazy): validation only, no report.split()
@@ -284,11 +283,11 @@ report = sumeh_dask.validate(df, rules)  # Triggers execution
 
 **Problem:** `ModuleNotFoundError: No module named 'polars'`
 
-**Solution:** Sumeh v2.0 uses optional dependencies to keep the core lightweight. Install the specific engine you need:
+**Solution:** Sumeh uses optional dependencies to keep the core lightweight. Install the specific engine you need:
 
 ```bash
-pip install sumeh[polars]
-pip install sumeh[pyspark]
+pip install "sumeh[polars]"
+pip install "sumeh[pyspark]"
 
 ```
 
@@ -330,9 +329,9 @@ report = sumeh_dd.validate(df, rules)
 
 ---
 
-## Migration Guide
+## Switching Engines
 
-Migrating between engines is trivial because the `validate` signature and `ValidationReport` output are identical across the board.
+The rules and the `ValidationReport` stay the same between engines; only the loading code and the `validate()` arguments change (see [Engine signatures](#engine-signatures)). PyFlink is the exception.
 
 ### Pandas → Polars
 
