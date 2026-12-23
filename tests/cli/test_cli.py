@@ -123,6 +123,21 @@ class TestDDLCommand:
             db.execute(result.stdout)
             assert db.execute("SELECT COUNT(*) FROM rules").fetchone() == (0,)
 
+    @pytest.mark.parametrize("table", ["all", "rules", "schema_registry"])
+    def test_output_runs_as_a_sqlite_script(self, table, tmp_path):
+        result = runner.invoke(ddl_app, [table, "-d", "sqlite"])
+        assert result.exit_code == 0, result.output
+        expected = ["rules", "schema_registry"] if table == "all" else [table]
+        assert result.stdout.count(";") == len(expected)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript(result.stdout)
+            names = {r[0] for r in db.execute("SELECT name FROM sqlite_master")}
+        assert set(expected) <= names
+
+        out = tmp_path / "ddl.sql"
+        runner.invoke(ddl_app, [table, "-d", "sqlite", "-o", str(out)])
+        assert out.read_text() + "\n" == result.stdout
+
     def test_schema_option(self, tmp_path):
         out = tmp_path / "rules.sql"
         result = runner.invoke(
@@ -188,6 +203,13 @@ class TestSQLCommand:
     def test_dialect_option(self, rules_csv):
         result = runner.invoke(sql_app, [str(rules_csv), "-d", "postgres"])
         assert result.exit_code == 0
+
+    def test_stdout_is_only_sql(self, rules_csv):
+        result = runner.invoke(sql_app, [str(rules_csv), "-d", "postgres"])
+        assert result.exit_code == 0, result.output
+        assert result.stdout.startswith("SELECT")
+        assert "Loading rules" not in result.stdout
+        assert "Loading rules" in result.stderr
 
     def test_unknown_dialect(self, rules_csv):
         result = runner.invoke(sql_app, [str(rules_csv), "-d", "bogus"])

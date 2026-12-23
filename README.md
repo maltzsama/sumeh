@@ -943,7 +943,7 @@ sumeh validate data.csv rules.csv --fail-on-error
 sumeh sql rules.csv --table bronze.orders --dialect bigquery
 sumeh sql rules.csv --table bronze.orders --dialect snowflake --output validation.sql
 
-# DDL generation (rules, schema_registry or all); --schema defaults to "public"
+# DDL generation (rules, schema_registry or all); no schema qualifier unless --schema is given
 sumeh ddl rules --dialect postgres
 sumeh ddl schema_registry --dialect bigquery
 sumeh ddl all --dialect postgres --schema dq_framework --output tables.sql
@@ -951,7 +951,7 @@ sumeh ddl all --dialect postgres --schema dq_framework --output tables.sql
 
 `validate --format json` writes the report to stdout and progress to stderr, so you can redirect the report to a file. For Pandas, Polars and DuckDB, each `_dq_errors` cell in a quarantine CSV contains a JSON array. Parquet keeps the nested values. Dask supports validation only and rejects `--output` and `--quarantine`.
 
-When you pipe `sumeh ddl rules --dialect sqlite`, stdout contains executable SQL. Use `--schema` to qualify the table name explicitly.
+When you redirect `sumeh sql` or `sumeh ddl`, stdout contains only SQL; progress goes to stderr. `ddl` ends each statement with `;`.
 
 ---
 
@@ -1068,6 +1068,9 @@ The SQL cases also apply to the column named in the `value` of `is_equal_than`. 
 | Contract types such as `decimal(10,2)`, `varchar(10)`, `array<int>`, `datetime64[us]`, `category` or `enum` | Not checked: any column passed | Checked | Fix contracts that now fail |
 | `fields` in a contract on a column without a nested schema that Sumeh reads (e.g. a Spark `map` or pandas `object` column) | Ignored | The column fails | Remove `fields` |
 | `extract_schema` and profiling of categorical, decimal, list, struct, map, `[pyarrow]` and most datetime columns (all but pandas `ns`, naive) | Type `unknown` | The real type; decimal and `[pyarrow]` numbers are profiled as numbers | |
+| `sumeh ddl` without `--schema` | Tables were qualified with `public` | No schema qualifier | Pass `--schema public` |
+| Redirected output of `sumeh sql`, `ddl` and `validate` | Progress text was mixed into stdout; `ddl` had no `;` | Only the SQL or report is on stdout; `ddl` ends statements with `;` | Read progress from stderr |
+| `SQLGenerator` / `sumeh ddl` output | `AUTO_INCREMENT` and other clauses the engine rejects; a generation error returned untranspiled DDL | DDL adapted per dialect (see [DDL Generator](https://github.com/maltzsama/sumeh/blob/main/docs/sumeh/generators.md)); errors are raised | Review DDL you had edited by hand |
 | OpenMetadata export | Checks without an equivalent were exported as not-null tests | They are listed in `unsupported`, and test case names use the rule id | See [OpenMetadata Integration](#openmetadata-integration) |
 
 ### Requirements

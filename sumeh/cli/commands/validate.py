@@ -67,7 +67,7 @@ def _csv_quarantine(df, engine: str):
         return df.with_columns(_dq_errors=pl.format("[{}]", items.list.join(",")))
     if engine in ("pandas", "duckdb"):
         return df.assign(_dq_errors=df["_dq_errors"].map(json.dumps))
-    # Spark's CSV writer already handles nested columns.
+    # save_data already stringifies nested Spark columns.
     return df
 
 

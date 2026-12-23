@@ -30,7 +30,11 @@ def ddl(
 
         console.print(f"🔨 Generating DDL for [cyan]{table}[/cyan] ({dialect})...")
 
-        ddl_sql = SQLGenerator.generate(table, dialect, schema)
+        # ``all`` is generated table by table to terminate each statement.
+        tables = SQLGenerator.list_tables() if table == "all" else [table]
+        ddl_sql = "\n\n".join(
+            SQLGenerator.generate(name, dialect, schema) + ";" for name in tables
+        )
 
         if output:
             output.write_text(ddl_sql)
