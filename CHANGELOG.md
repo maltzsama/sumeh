@@ -1,5 +1,63 @@
 # Changelog
 
+## [3.5.0](https://github.com/maltzsama/sumeh/compare/v3.4.2...v3.5.0) (2026-12-23)
+
+
+### Features
+
+* **deps:** support pandas 3 and rich 15 ([525237f](https://github.com/maltzsama/sumeh/commit/525237fbd34d18de17566302f39823b90732a32c))
+* **deps:** support polars 2, DuckDB 2 and dask 2026 ([67abedb](https://github.com/maltzsama/sumeh/commit/67abedbcf4411a312d8541edd8a0a3c0408de437))
+* **deps:** support PySpark 4 and Snowflake connector 5 ([951a7bd](https://github.com/maltzsama/sumeh/commit/951a7bd933bc27c7c4a38b30cb901d8bf040d84c))
+* **deps:** support sqlglot 28+ and PyAthena 5 ([65d5376](https://github.com/maltzsama/sumeh/commit/65d53762ed31df99aa4467be0b8927f6ffc504ee))
+* support Python 3.11 through 3.15 and drop Python 3.10 ([36cae97](https://github.com/maltzsama/sumeh/commit/36cae97a6d4631f62e50b2af512bc3f47d5bc1e3))
+
+
+### Bug Fixes
+
+* **cli:** preserve JSON reports, split outputs and executable DDL ([7c345cc](https://github.com/maltzsama/sumeh/commit/7c345cc652213604324d7ab0d98f2e8536df5550))
+* **config:** preserve rule values and disabled flags in CSV round trips ([c3455ab](https://github.com/maltzsama/sumeh/commit/c3455ab4166ca63ae388471505716a5c2f51a305))
+* **core:** preserve input rule order in validation reports ([f706d2a](https://github.com/maltzsama/sumeh/commit/f706d2a9a65589c75171b6f2adea6fee515f76cb))
+* **core:** preserve row masks when splitting empty validation batches ([c8ecb35](https://github.com/maltzsama/sumeh/commit/c8ecb35b6e50c939fc2cef4142e024a90c091215))
+* **core:** report multi-column rule fields as comma-joined names on every engine ([950eed2](https://github.com/maltzsama/sumeh/commit/950eed2a037d4e90f8eda394734246602ef3bf73))
+* **dask:** fail clearly on numeric rules over string-converted columns ([b448bfe](https://github.com/maltzsama/sumeh/commit/b448bfed61aed3aa640d619a4eb54deb9ebeccf7))
+* **deps:** raise minimum versions to patched releases ([ffa12e5](https://github.com/maltzsama/sumeh/commit/ffa12e507e5e9af562b473daba66c753ac82fd94))
+* **deps:** require trino 0.341.0, which no longer depends on orjson ([5684328](https://github.com/maltzsama/sumeh/commit/5684328a69644bf0f4016a9a3c51beef3eb928fd))
+* **duckdb:** keep bifurcated output free of helper columns and in input order ([82dac54](https://github.com/maltzsama/sumeh/commit/82dac54cae757afee64a1e0de0efb6f405b3eca1))
+* **duckdb:** report a non-boolean satisfies as an ERROR for that rule only ([a5b0ab9](https://github.com/maltzsama/sumeh/commit/a5b0ab98aa82f35836c015c77f2645c7da6d7877))
+* **engines:** accept dotted names on PySpark and report real failure counts ([1c8de06](https://github.com/maltzsama/sumeh/commit/1c8de065389729cd5a8b843a823e83eadc199c01))
+* **engines:** implement advertised check types on DataFrame engines ([9fd9648](https://github.com/maltzsama/sumeh/commit/9fd9648264e33234bbeb35265b29188dea8688e5))
+* **exporters:** map OpenMetadata test definitions with parameters and unique names ([c456b88](https://github.com/maltzsama/sumeh/commit/c456b88298c8d8f64445c956734409b1c843ce01))
+* **generators:** emit DDL that each dialect accepts ([14737e1](https://github.com/maltzsama/sumeh/commit/14737e1df664bfb75fd9bf5b75dabeac45fc9175))
+* **pandas:** accept dates outside the datetime64[ns] range and date32 columns ([6511381](https://github.com/maltzsama/sumeh/commit/651138117414dd95b005f1d31bb382828188877a))
+* **pandas:** compare categorical columns by value and stringify nullable numerics for has_pattern ([20a699e](https://github.com/maltzsama/sumeh/commit/20a699e853a9758b66f1270596029b341879d18a)), refs [#70](https://github.com/maltzsama/sumeh/issues/70)
+* **pandas:** preserve source index labels and validate rule thresholds ([a9a7d60](https://github.com/maltzsama/sumeh/commit/a9a7d608d9f0d994c970ece88cd38406cea5fe96))
+* **polars:** align validation for membership, dates and missing values ([fe3cb61](https://github.com/maltzsama/sumeh/commit/fe3cb616fa5dfbb764ecf1aa4558d7f7ee865944))
+* **profiler:** report accurate null counts and sampling status ([8917cbb](https://github.com/maltzsama/sumeh/commit/8917cbbcc9cced6adbda561aa8c5a9dab753dab9))
+* **pyflink:** report the rules left out and quote names and values ([ddeb5a6](https://github.com/maltzsama/sumeh/commit/ddeb5a659f8ff2fd5f54a71d9941e7b4c696c69e))
+* **rules:** stop advertising all_date_checks and has_infogain ([f2e61bd](https://github.com/maltzsama/sumeh/commit/f2e61bd205fd33a2319e9579167d3dcf7def37c9))
+* **schema:** normalize extended dtypes and enforce nullability and nested contracts ([118fd08](https://github.com/maltzsama/sumeh/commit/118fd08b6e2389ce851511e4357cde38b238d8b8))
+* **schema:** read null counts only when a contract needs them ([3ddc145](https://github.com/maltzsama/sumeh/commit/3ddc145c9e7587fa9ff959e107801997e306c64e))
+* **sql:** generate dialect-correct SQL independent of the sqlglot version ([5aab209](https://github.com/maltzsama/sumeh/commit/5aab209af2423aece1fcfabe1802da2b2f1521af)), refs [#61](https://github.com/maltzsama/sumeh/issues/61)
+* **sql:** honor the strftime format of validate_date_format ([c5af58e](https://github.com/maltzsama/sumeh/commit/c5af58e35c13f25a6cede40b555519dc05d0e483))
+* **sql:** ignore NULL in membership lists and reject scalar values ([b530777](https://github.com/maltzsama/sumeh/commit/b530777d5caaaf303dda77a2093b05db31427c43))
+* **sql:** keep Athena NULLs and count BigQuery views ([1136743](https://github.com/maltzsama/sumeh/commit/1136743544d3cd11f773add84467ba983a2dcb73))
+* **sql:** keep plain Unicode column names unquoted ([9cdb53f](https://github.com/maltzsama/sumeh/commit/9cdb53f7b1593746189b7d40ca92ed5150b16bd4))
+* **sql:** pass empty input on is_complete and sum no values to 0 in has_sum ([2963bc4](https://github.com/maltzsama/sumeh/commit/2963bc4625b7b40c7c1c0a89424b0dee8bbf7c68))
+* **sql:** quote column names that are reserved words ([f04d80c](https://github.com/maltzsama/sumeh/commit/f04d80c55284cd37bd38f2736c03d982d649cccf))
+* **sql:** quote field names as one identifier instead of parsing them as SQL ([fc13b78](https://github.com/maltzsama/sumeh/commit/fc13b78c3ab1384d29a0b3967b671b2e20943f50))
+* **sql:** read satisfies conditions in the target engine's dialect ([9ba5699](https://github.com/maltzsama/sumeh/commit/9ba5699e62d1f853d450fc46eff6c6e9efe35cde))
+* **sql:** validate ISO dates through the guarded calendar path and reject year 0000 ([dc542cf](https://github.com/maltzsama/sumeh/commit/dc542cf36bb8b14dc5eded8aa4e00d08d2af72e6))
+
+
+### Performance Improvements
+
+* compute PySpark rule metrics in a single aggregation pass ([8f50b2c](https://github.com/maltzsama/sumeh/commit/8f50b2cd98f9861fc9a9f510d8bd9392061f01d7))
+* compute PySpark rule metrics in a single aggregation pass ([bf34a08](https://github.com/maltzsama/sumeh/commit/bf34a086bc5cadee1e79a4dcbe082e700ad838c4))
+* **pyspark:** run distinct counts outside the combined aggregation ([c76d59c](https://github.com/maltzsama/sumeh/commit/c76d59cca0386a0901ef47ee1600c06b9e3bb087))
+* **pyspark:** split rows by fail condition instead of the error array ([1ce7c02](https://github.com/maltzsama/sumeh/commit/1ce7c0270e7ec69d90048ca3c4b838582759dd31))
+* vectorize _dq_errors construction in pandas and polars ([3243015](https://github.com/maltzsama/sumeh/commit/324301506f16a1ed51eb0c9e41c367dc274d562a))
+* vectorize _dq_errors construction in pandas and polars ([ff585ff](https://github.com/maltzsama/sumeh/commit/ff585ffeb763d097fa9f34514c3858be2194879a))
+
 ## v3.4.2 (2026-12-15)
 
 ### Bug Fixes
