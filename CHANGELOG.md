@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.1](https://github.com/maltzsama/sumeh/compare/v3.5.0...v3.5.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **engines:** compare table-level metrics with baseline_provider ([a4c795d](https://github.com/maltzsama/sumeh/commit/a4c795da61fc32b74b149f2e102bdfa6b4e12122))
+
 ## [3.5.0](https://github.com/maltzsama/sumeh/compare/v3.4.2...v3.5.0) (2026-12-23)
 
 
