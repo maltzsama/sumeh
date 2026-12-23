@@ -11,6 +11,7 @@ try:
 except ImportError:
     bigquery = None  # type: ignore[assignment]  # optional dependency
 
+from sumeh.core.baseline import BaselineProvider, check_baseline_provider
 from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -25,6 +26,7 @@ def validate(
     client: Optional[Any] = None,
     project_id: Optional[str] = None,
     location: Optional[str] = None,
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
     """
     Validates a BigQuery table.
@@ -35,10 +37,15 @@ def validate(
         client: Optional bigquery.Client instance (uses default creds if None)
         project_id: Optional project ID (if not providing client)
         location: Optional job location (e.g., "US", "EU")
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
 
     Returns:
         ValidationReport
     """
+    check_baseline_provider(baseline_provider)
+
     if bigquery is None:
         raise ImportError(
             "google-cloud-bigquery not installed. Run: pip install google-cloud-bigquery"
@@ -104,6 +111,7 @@ def validate(
                 "bigquery",
                 execute_row,
                 total_rows,
+                baseline_provider=baseline_provider,
             )
         except Exception as e:
             return ValidationReport(

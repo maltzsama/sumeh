@@ -13,6 +13,12 @@ from pyspark.sql import Column, DataFrame
 from pyspark.sql import functions as F
 from pyspark.sql.types import ArrayType, StructType, StructField, StringType
 
+from sumeh.core.baseline import (
+    BaselineProvider,
+    apply_baseline,
+    check_baseline_provider,
+    mark_baseline,
+)
 from sumeh.core.models.validation import (
     ValidationReport,
     ValidationResult,
@@ -35,7 +41,9 @@ from sumeh.engines.pyspark.registry import (
 
 
 def validate(
-    df: DataFrame, rules: List[RuleDefinition], baseline_provider=None
+    df: DataFrame,
+    rules: List[RuleDefinition],
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
     """
     Validate PySpark DataFrame using Bifurcation Pattern.
@@ -48,12 +56,20 @@ def validate(
 
     Returns ValidationReport with ValidatedSparkDataFrame wrapper.
 
+    Args:
+        df: DataFrame to validate.
+        rules: Validation rules.
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
+
     Example:
         >>> report = pyspark.validate(spark_df, rules)
         >>> good_df, bad_df = report.split()
         >>> good_df.write.parquet("clean/")
         >>> bad_df.write.parquet("quarantine/")
     """
+    check_baseline_provider(baseline_provider)
     start_time = time.time()
 
     # Errors are always recomputed from the given rules
@@ -65,7 +81,9 @@ def validate(
 
     # Metrics never depend on ``_dq_errors``, so they are all computed on the
     # input DataFrame.
+    table_rules, references = apply_baseline(table_rules, baseline_provider)
     row_results, table_results, total_rows = _evaluate(df, row_rules, table_rules)
+    mark_baseline(table_results, references)
 
     results = [*row_results, *table_results]
 

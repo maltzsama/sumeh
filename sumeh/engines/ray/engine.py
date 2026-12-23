@@ -4,8 +4,10 @@ Orchestrates validation using Ray's distributed processing.
 """
 
 import time
-from typing import List
+import warnings
+from typing import List, Optional
 
+from sumeh.core.baseline import BaselineProvider, check_baseline_provider
 from sumeh.engines.ray.registry import get_analyzer, get_constraint
 
 from sumeh.core.models.metrics import MetricResult
@@ -30,7 +32,9 @@ _AGGREGATIONS = (
 
 
 def validate(
-    ds, rules: List[RuleDefinition], baseline_provider=None
+    ds,
+    rules: List[RuleDefinition],
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
     """
     Validate Ray Dataset with row-level validation rules.
@@ -38,7 +42,9 @@ def validate(
     Args:
         ds: Ray Dataset
         rules: Validation rules
-        baseline_provider: Optional baseline provider
+        baseline_provider: Has no effect, because Ray Data runs no table-level
+            rules; passing one emits a ``UserWarning``. Invalid types raise
+            ``TypeError``, as on the other engines.
 
     Returns:
         ValidationReport with validation results
@@ -49,6 +55,13 @@ def validate(
         >>> report = validate(ds, rules)
         >>> print(f"Pass rate: {report.pass_rate:.2%}")
     """
+    check_baseline_provider(baseline_provider)
+    if baseline_provider is not None:
+        warnings.warn(
+            "baseline_provider has no effect: Ray Data runs no table-level rules",
+            UserWarning,
+            stacklevel=2,
+        )
     start_time = time.time()
 
     # Get total rows

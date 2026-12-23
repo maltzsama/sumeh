@@ -12,6 +12,7 @@ Two modes:
 import time
 from typing import List, Optional, Any
 
+from sumeh.core.baseline import BaselineProvider, check_baseline_provider
 from sumeh.core.engine_support import merge_results, split_skipped
 from sumeh.core.models.validation import ValidationReport
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -57,7 +58,7 @@ def validate(
     table_name: str,
     rules: List[RuleDefinition],
     connection: Any,
-    baseline_provider=None,
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
     """
     Validates data using Apache Doris.
@@ -66,7 +67,9 @@ def validate(
         table_name: Fully qualified table name (database.table)
         rules: Validation rules
         connection: MySQL-compatible connection (pymysql or mysql.connector)
-        baseline_provider: Optional baseline provider
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
 
     Returns:
         ValidationReport with .generated_sql for inspection
@@ -86,6 +89,7 @@ def validate(
         >>> report = sumeh_doris.validate("analytics.users", rules, conn)
         >>> print(report.generated_sql)
     """
+    check_baseline_provider(baseline_provider)
     start_time = time.time()
 
     try:
@@ -115,7 +119,12 @@ def validate(
         if runnable:
             # Single query first; per-rule fallback if it fails
             executed, generated_sql = run_with_isolation(
-                runnable, table_name, "doris", execute_row, total_rows
+                runnable,
+                table_name,
+                "doris",
+                execute_row,
+                total_rows,
+                baseline_provider=baseline_provider,
             )
 
         return ValidationReport(

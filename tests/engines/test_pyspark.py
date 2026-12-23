@@ -664,3 +664,38 @@ def test_failure_message_reports_the_count(spark, check_type, field, expected):
     sdf = spark.createDataFrame(_NAMED_ROWS, _NAMED_SCHEMA)
     report = validate(sdf, [RuleDefinition(field=field, check_type=check_type)])
     assert report.results[0].message == expected
+
+
+def test_baseline_provider(spark):
+    yesterday = spark.createDataFrame([(1.0,), (2.0,), (3.0,), (4.0,)], ["price"])
+    today = spark.createDataFrame([(10.0,), (20.0,), (30.0,), (40.0,)], ["price"])
+    rules = [
+        RuleDefinition(field="price", check_type=check)
+        for check in (
+            "has_min",
+            "has_max",
+            "has_sum",
+            "has_mean",
+            "has_std",
+            "has_cardinality",
+            "has_entropy",
+        )
+    ]
+
+    first = validate(yesterday, rules, baseline_provider=lambda rule: None)
+    assert {r.status for r in first.results} == {ValidationStatus.ERROR}
+    assert all(r.message.startswith("No baseline value") for r in first.results)
+    assert first.results[3].actual_value == pytest.approx(2.5)
+
+    same = validate(yesterday, rules, baseline_provider=first)
+    assert same.ok, [r.message for r in same.results]
+    assert {r.metadata["expected_source"] for r in same.results} == {"baseline"}
+
+    mean = validate(today, rules, baseline_provider=same).results[3]
+    assert mean.status == ValidationStatus.FAIL
+    assert mean.expected_value == pytest.approx(2.5)
+    assert mean.message.endswith("(expected value from baseline)")
+    assert all(rule.value is None for rule in rules)
+
+    with pytest.raises(TypeError, match="baseline_provider must be"):
+        validate(today, rules, baseline_provider=1.0)
