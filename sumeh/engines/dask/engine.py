@@ -5,7 +5,7 @@ Orchestrates lazy validation and efficient distributed computation.
 
 import logging
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import dask
 import dask.dataframe as dd
@@ -82,6 +82,96 @@ def _safe_evaluate(rule: RuleDefinition, raw_val, total_rows: int) -> Validation
         return _error(rule, f"Error: {e}")
 
 
+def _run_eager(analyzer, df: dd.DataFrame, rule: RuleDefinition) -> ValidationResult:
+    """Evaluate a rule whose metric needs no data (schema), with no Dask compute."""
+    try:
+        metric = analyzer.analyze(df, rule)
+        return get_constraint(rule.check_type).check(metric, rule)
+    except Exception as e:
+        return _error(rule, f"Error: {e}")
+
+
+def _prepare_rule(
+    df: dd.DataFrame, rule: RuleDefinition
+) -> Tuple[Optional[ValidationResult], Any]:
+    """
+    Return ``(result, None)`` for a rule already decided, else ``(None, metric)``
+    with the lazy metric still to be computed.
+    """
+    r_id = rule.id
+    analyzer = get_analyzer(rule.check_type)
+
+    if not analyzer:
+        logger.warning(f"Analyzer not found for rule: {r_id}")
+        message = f"Not implemented: no analyzer for '{rule.check_type}'"
+        return _error(rule, message), None
+
+    if getattr(analyzer, "eager", False):
+        return _run_eager(analyzer, df, rule), None
+
+    try:
+        # Analyzer returns a Dask Scalar (Promise)
+        return None, analyzer.analyze(df, rule)
+    except Exception as e:
+        logger.error(f"Error preparing rule {r_id}: {e}")
+        return _error(rule, f"Error preparing rule: {e}"), None
+
+
+def _count_rows(lazy_total_rows) -> Optional[int]:
+    """Total row count, or None if it cannot be computed."""
+    try:
+        return int(dask.compute(lazy_total_rows)[0])
+    except Exception:
+        return None
+
+
+def _compute_isolated(
+    rules: List[RuleDefinition],
+    slots: List[Optional[ValidationResult]],
+    pending: Dict[int, Any],
+    total_rows: int,
+) -> None:
+    """Compute each metric on its own, so only the failing rule becomes ERROR."""
+    for slot, promise in pending.items():
+        rule = rules[slot]
+        try:
+            raw_val = dask.compute(promise)[0]
+        except Exception as rule_error:
+            slots[slot] = _error(rule, f"Error: {rule_error}")
+            continue
+        slots[slot] = _safe_evaluate(rule, raw_val, total_rows)
+
+
+def _compute_slots(
+    lazy_total_rows,
+    rules: List[RuleDefinition],
+    slots: List[Optional[ValidationResult]],
+    pending: Dict[int, Any],
+) -> int:
+    """
+    Fill the pending slots and return the total row count.
+
+    Computes the count and all metrics in one pass, with per-metric isolation on
+    failure. Raises the error of that pass if the rows cannot be counted.
+    """
+    try:
+        # Trigger DAG execution: computes count + all metrics in one go
+        results_tuple = dask.compute(lazy_total_rows, *pending.values())
+        total_rows = int(results_tuple[0])
+        for slot, raw_val in zip(pending, results_tuple[1:], strict=True):
+            slots[slot] = _safe_evaluate(rules[slot], raw_val, total_rows)
+    except Exception:
+        # With no metrics there is nothing to isolate, so no retry either
+        if not pending:
+            raise
+        count = _count_rows(lazy_total_rows)
+        if count is None:
+            raise
+        total_rows = count
+        _compute_isolated(rules, slots, pending, total_rows)
+    return total_rows
+
+
 def validate(
     df: dd.DataFrame,
     rules: List[RuleDefinition],
@@ -105,78 +195,25 @@ def validate(
 
     lazy_total_rows = df.map_partitions(len).sum()
 
-    # One slot per runnable rule: either a prebuilt ERROR result or a lazy metric
+    # One slot per runnable rule: either a prebuilt result or a lazy metric
     slots: List[Optional[ValidationResult]] = [None] * len(runnable)
-    lazy_metrics = []
-    lazy_slots: List[int] = []
+    pending: Dict[int, Any] = {}  # slot -> lazy metric
 
     for i, rule in enumerate(runnable):
-        r_id = rule.id
-        analyzer = get_analyzer(rule.check_type)
+        slots[i], promise = _prepare_rule(df, rule)
+        if slots[i] is None:
+            pending[i] = promise
 
-        if not analyzer:
-            logger.warning(f"Analyzer not found for rule: {r_id}")
-            slots[i] = _error(
-                rule, f"Not implemented: no analyzer for '{rule.check_type}'"
-            )
-            continue
-
-        if getattr(analyzer, "eager", False):
-            # Needs no data (schema): the metric is computed right here
-            try:
-                metric = analyzer.analyze(df, rule)
-                slots[i] = get_constraint(rule.check_type).check(metric, rule)
-            except Exception as e:
-                slots[i] = _error(rule, f"Error: {e}")
-            continue
-
-        try:
-            # Analyzer returns a Dask Scalar (Promise)
-            lazy_metrics.append(analyzer.analyze(df, rule))
-            lazy_slots.append(i)
-        except Exception as e:
-            logger.error(f"Error preparing rule {r_id}: {e}")
-            slots[i] = _error(rule, f"Error preparing rule: {e}")
-
-    # COMPUTE (single pass, with per-metric isolation on failure)
-    total_rows = 0
-    if lazy_metrics:
-        try:
-            # Trigger DAG execution: computes count + all metrics in one go
-            results_tuple = dask.compute(lazy_total_rows, *lazy_metrics)
-            total_rows = int(results_tuple[0])
-            for slot, raw_val in zip(lazy_slots, results_tuple[1:], strict=True):
-                slots[slot] = _safe_evaluate(runnable[slot], raw_val, total_rows)
-        except Exception as e:
-            try:
-                total_rows = int(dask.compute(lazy_total_rows)[0])
-            except Exception:
-                return ValidationReport(
-                    results=[],
-                    total_rows=0,
-                    engine="dask",
-                    execution_time_ms=(time.time() - start_time) * 1000,
-                    error_message=f"Dask Compute Error: {str(e)}",
-                )
-            for slot, promise in zip(lazy_slots, lazy_metrics, strict=True):
-                rule = runnable[slot]
-                try:
-                    raw_val = dask.compute(promise)[0]
-                except Exception as rule_error:
-                    slots[slot] = _error(rule, f"Error: {rule_error}")
-                    continue
-                slots[slot] = _safe_evaluate(rule, raw_val, total_rows)
-    else:
-        try:
-            total_rows = int(dask.compute(lazy_total_rows)[0])
-        except Exception as e:
-            return ValidationReport(
-                results=[],
-                total_rows=0,
-                engine="dask",
-                execution_time_ms=(time.time() - start_time) * 1000,
-                error_message=f"Dask Compute Error: {str(e)}",
-            )
+    try:
+        total_rows = _compute_slots(lazy_total_rows, runnable, slots, pending)
+    except Exception as e:
+        return ValidationReport(
+            results=[],
+            total_rows=0,
+            engine="dask",
+            execution_time_ms=(time.time() - start_time) * 1000,
+            error_message=f"Dask Compute Error: {str(e)}",
+        )
 
     executed = [s for s in slots if s is not None]
     mark_baseline(executed, references)

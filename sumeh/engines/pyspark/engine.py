@@ -218,6 +218,52 @@ def _run_batch(df: DataFrame, entries: List[_Entry]) -> Optional[int]:
     return total
 
 
+def _run_aggregations(df: DataFrame, entries: List[_Entry]) -> int:
+    """
+    Run the aggregation jobs (one for the shared metrics, one for the distinct
+    counts) and return the total row count.
+    """
+    agg_entries = [e for e in entries if e.result is None and e.key is None]
+
+    shared = [e for e in agg_entries if not getattr(e.analyzer, "is_distinct", False)]
+    distinct = [e for e in agg_entries if getattr(e.analyzer, "is_distinct", False)]
+
+    total: Optional[int] = None
+    for batch in (shared, distinct):
+        if batch:
+            batch_total = _run_batch(df, batch)
+            total = batch_total if total is None else total
+
+    if total is None:
+        total = df.count()
+    return total
+
+
+def _run_group(df: DataFrame, fields: tuple, members: List[_Entry], total: int) -> None:
+    """One groupBy job for the uniqueness rules that share the key ``fields``."""
+    try:
+        counts = members[0].analyzer.group_counts(df, fields)
+    except Exception as e:
+        for entry in members:
+            entry.result = _error_result(entry.rule, entry.level, e)
+        return
+    for entry in members:
+        _finish(
+            entry,
+            lambda e=entry, c=counts: e.analyzer.metric_from_group(e.rule, c, total),
+        )
+
+
+def _run_groups(df: DataFrame, entries: List[_Entry], total: int) -> None:
+    """Evaluate the uniqueness rules, one job per distinct key set."""
+    groups: Dict[tuple, List[_Entry]] = {}
+    for entry in entries:
+        if entry.result is None and entry.key is not None:
+            groups.setdefault(entry.key, []).append(entry)
+    for fields, members in groups.items():
+        _run_group(df, fields, members, total)
+
+
 def _evaluate(
     df: DataFrame,
     row_rules: List[RuleDefinition],
@@ -245,38 +291,8 @@ def _evaluate(
     entries = [_plan(df, r, "ROW") for r in row_rules] + [
         _plan(df, r, "TABLE") for r in table_rules
     ]
-    agg_entries = [e for e in entries if e.result is None and e.key is None]
-
-    shared = [e for e in agg_entries if not getattr(e.analyzer, "is_distinct", False)]
-    distinct = [e for e in agg_entries if getattr(e.analyzer, "is_distinct", False)]
-
-    total: Optional[int] = None
-    for batch in (shared, distinct):
-        if batch:
-            batch_total = _run_batch(df, batch)
-            total = batch_total if total is None else total
-
-    if total is None:
-        total = df.count()
-
-    groups: Dict[tuple, List[_Entry]] = {}
-    for entry in entries:
-        if entry.result is None and entry.key is not None:
-            groups.setdefault(entry.key, []).append(entry)
-    for fields, members in groups.items():
-        try:
-            counts = members[0].analyzer.group_counts(df, fields)
-        except Exception as e:
-            for entry in members:
-                entry.result = _error_result(entry.rule, entry.level, e)
-            continue
-        for entry in members:
-            _finish(
-                entry,
-                lambda e=entry, c=counts: e.analyzer.metric_from_group(
-                    e.rule, c, total
-                ),
-            )
+    total = _run_aggregations(df, entries)
+    _run_groups(df, entries, total)
 
     row_results = [e.result for e in entries[: len(row_rules)]]
     table_results = [e.result for e in entries[len(row_rules) :]]

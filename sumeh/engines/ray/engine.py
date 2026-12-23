@@ -5,7 +5,7 @@ Orchestrates validation using Ray's distributed processing.
 
 import time
 import warnings
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from sumeh.core.baseline import BaselineProvider, check_baseline_provider
 from sumeh.engines.ray.registry import get_analyzer, get_constraint
@@ -29,6 +29,80 @@ _AGGREGATIONS = (
     "has_std",
     "has_cardinality",
 )
+
+
+def _error_result(
+    rule: RuleDefinition, level: ValidationLevel, message: str
+) -> ValidationResult:
+    return ValidationResult(
+        rule_id=rule.id or "",
+        level=level,
+        category=rule.category or "unknown",
+        check_type=rule.check_type,
+        field=field_label(rule.field),
+        status=ValidationStatus.ERROR,
+        message=message,
+    )
+
+
+def _pass_rate(failed: int, total_rows: int) -> float:
+    return (total_rows - failed) / total_rows if total_rows > 0 else 1.0
+
+
+def _build_metric(rule: RuleDefinition, raw_val, total_rows: int) -> MetricResult:
+    """Wrap the value returned by an analyzer in the MetricResult of its rule."""
+    metric_type = rule.check_type
+    metadata: Dict[str, Any]
+    if rule.check_type == "is_complete":
+        null_count = int(raw_val)
+        metric_type = "completeness"
+        value = _pass_rate(null_count, total_rows)
+        metadata = {"null_count": null_count, "total_count": total_rows}
+    elif rule.check_type in _AGGREGATIONS:
+        # Aggregation - raw_val is the metric value
+        value = float(raw_val)
+        metadata = {"metric": rule.check_type, "value": value}
+    else:
+        fail_count = int(raw_val)
+        value = _pass_rate(fail_count, total_rows)
+        metadata = {"fail_count": fail_count, "total_count": total_rows}
+        if rule.check_type == "are_complete":
+            # the key its constraint reads
+            metadata["incomplete_count"] = fail_count
+
+    return MetricResult(
+        metric_type=metric_type,
+        field=field_label(rule.field),
+        value=value,
+        total_rows=total_rows,
+        affected_row_ids=[],
+        metadata=metadata,
+    )
+
+
+def _run_rule(ds, rule: RuleDefinition, total_rows: int) -> ValidationResult:
+    """Evaluate one runnable rule; failures become its ERROR result."""
+    # Only row-level rules supported
+    if not rule.is_applicable_for_level("ROW"):
+        return _error_result(
+            rule, ValidationLevel.TABLE, "Table-level not supported in Ray Data"
+        )
+
+    analyzer = get_analyzer(rule.check_type)
+    if not analyzer:
+        message = f"Check type '{rule.check_type}' not implemented"
+        return _error_result(rule, ValidationLevel.ROW, message)
+
+    try:
+        # Analyze (computes immediately in Ray Data)
+        raw_val = analyzer.analyze(ds, rule)
+        metric_obj = _build_metric(rule, raw_val, total_rows)
+
+        # Check constraint
+        constraint = get_constraint(rule.check_type)
+        return constraint.check(metric_obj, rule)
+    except Exception as e:
+        return _error_result(rule, ValidationLevel.ROW, f"Error: {str(e)}")
 
 
 def validate(
@@ -67,106 +141,8 @@ def validate(
     # Get total rows
     total_rows = ds.count()
 
-    # Process rules
-    validation_results = []
-
     runnable, skipped = split_skipped(rules)
-
-    for rule in runnable:
-        # Only row-level rules supported
-        if not rule.is_applicable_for_level("ROW"):
-            validation_results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.TABLE,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=field_label(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message="Table-level not supported in Ray Data",
-                )
-            )
-            continue
-
-        # Get analyzer
-        analyzer = get_analyzer(rule.check_type)
-        if not analyzer:
-            validation_results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.ROW,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=field_label(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Check type '{rule.check_type}' not implemented",
-                )
-            )
-            continue
-
-        try:
-            # Analyze (computes immediately in Ray Data)
-            raw_val = analyzer.analyze(ds, rule)
-
-            # Build MetricResult
-            if rule.check_type == "is_complete":
-                null_count = int(raw_val)
-                completeness_rate = (
-                    (total_rows - null_count) / total_rows if total_rows > 0 else 1.0
-                )
-                metric_obj = MetricResult(
-                    metric_type="completeness",
-                    field=field_label(rule.field),
-                    value=completeness_rate,
-                    total_rows=total_rows,
-                    affected_row_ids=[],
-                    metadata={"null_count": null_count, "total_count": total_rows},
-                )
-            elif rule.check_type in _AGGREGATIONS:
-                # Aggregation - raw_val is the metric value
-                metric_value = float(raw_val)
-                metric_obj = MetricResult(
-                    metric_type=rule.check_type,
-                    field=field_label(rule.field),
-                    value=metric_value,
-                    total_rows=total_rows,
-                    affected_row_ids=[],
-                    metadata={"metric": rule.check_type, "value": metric_value},
-                )
-            else:
-                fail_count = int(raw_val)
-                pass_rate = (
-                    (total_rows - fail_count) / total_rows if total_rows > 0 else 1.0
-                )
-                metric_obj = MetricResult(
-                    metric_type=rule.check_type,
-                    field=field_label(rule.field),
-                    value=pass_rate,
-                    total_rows=total_rows,
-                    affected_row_ids=[],
-                    metadata={"fail_count": fail_count, "total_count": total_rows},
-                )
-                if rule.check_type == "are_complete":
-                    # the key its constraint reads
-                    metric_obj.metadata["incomplete_count"] = fail_count
-
-            # Check constraint
-            constraint = get_constraint(rule.check_type)
-            res = constraint.check(metric_obj, rule)
-            validation_results.append(res)
-
-        except Exception as e:
-            validation_results.append(
-                ValidationResult(
-                    rule_id=rule.id or "",
-                    level=ValidationLevel.ROW,
-                    category=rule.category or "unknown",
-                    check_type=rule.check_type,
-                    field=field_label(rule.field),
-                    status=ValidationStatus.ERROR,
-                    message=f"Error: {str(e)}",
-                )
-            )
+    validation_results = [_run_rule(ds, rule, total_rows) for rule in runnable]
 
     return ValidationReport(
         results=merge_results(len(rules), validation_results, skipped),
