@@ -762,7 +762,7 @@ if not schema_report.passed:
 
 ### As a rule
 
-The same check runs inside `validate(df, rules)` as the table-level rule `validate_schema` (pandas, polars, dask and pyspark). `value` is the expected schema: a `SchemaDef` (use `strict=True` to also fail on extra columns), a `{column: type}` dict, or the JSON of one. It passes when every expected column is present with the expected type, nullability and comment; sumeh's own `_dq_errors` column is ignored. pandas, Polars and Dask columns are always treated as nullable, so `"nullable": False` fails there.
+The same check runs inside `validate(df, rules)` as the table-level rule `validate_schema` (pandas, polars, dask and pyspark). `value` is the expected schema: a `SchemaDef` (use `strict=True` to also fail on extra columns), a `{column: type}` dict, or the JSON of one. It passes when every expected column is present with the expected type, nullability and comment; sumeh's own `_dq_errors` column is ignored. `"nullable": False` checks the declared schema flag on PySpark and the absence of nulls/NaN in the data on pandas, Polars and Dask (see [`nullable`](https://maltzsama.github.io/sumeh/sumeh/core/schema/#nullable)).
 
 ```python
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -1060,6 +1060,10 @@ The SQL cases also apply to the column named in the `value` of `is_equal_than`. 
 | `has_sum` of no values on DuckDB (empty or all `NULL`) | `FAIL` when `0` was expected | The sum is `0` | |
 | Numeric rules on Dask string columns | Some returned a result | `ERROR` | See [Dask](#dask-object-columns-holding-bool-decimal-or-mixed-values) |
 | `field` of a multi-column result | `"['k', 's']"` | `"k,s"` | Update code that reads it |
+| `"nullable": False` in a schema contract on pandas, Polars and Dask | Always failed | Fails only when the column has nulls or `NaN` | See [`nullable`](https://maltzsama.github.io/sumeh/sumeh/core/schema/#nullable) |
+| Contract types such as `decimal(10,2)`, `varchar(10)`, `array<int>`, `datetime64[us]`, `category` or `enum` | Not checked: any column passed | Checked | Fix contracts that now fail |
+| `fields` in a contract on a column without a nested schema that Sumeh reads (e.g. a Spark `map` or pandas `object` column) | Ignored | The column fails | Remove `fields` |
+| `extract_schema` and profiling of categorical, decimal, list, struct, map, `[pyarrow]` and most datetime columns (all but pandas `ns`, naive) | Type `unknown` | The real type; decimal and `[pyarrow]` numbers are profiled as numbers | |
 | OpenMetadata export | Checks without an equivalent were exported as not-null tests | They are listed in `unsupported`, and test case names use the rule id | See [OpenMetadata Integration](#openmetadata-integration) |
 
 ### Requirements
