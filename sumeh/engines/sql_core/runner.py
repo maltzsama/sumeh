@@ -6,8 +6,9 @@ SELECT for every rule; if that query fails, each rule is retried as its own
 query so that only the rules that actually break become ERROR results.
 """
 
-from typing import Any, Callable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple, cast
 
+from sumeh.core.baseline import BaselineProvider, apply_baseline, mark_baseline
 from sumeh.core.engine_support import build_error_result
 from sumeh.core.models.validation import ValidationResult
 from sumeh.core.rules.rule_definition import RuleDefinition
@@ -42,6 +43,7 @@ def run_with_isolation(
     execute_row: ExecuteRow,
     total_rows: int = 0,
     global_filter: Optional[str] = None,
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> Tuple[List[ValidationResult], str]:
     """
     Run ``rules`` against ``table`` and return one result per rule, in order.
@@ -54,6 +56,8 @@ def run_with_isolation(
             It must raise on failure.
         total_rows: Row count of the table (used to derive failure counts).
         global_filter: Optional WHERE clause applied to every rule.
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``; consulted once per rule that has a SQL analyzer.
 
     Returns:
         ``(results, generated_sql)``. ``generated_sql`` is the single combined
@@ -72,7 +76,9 @@ def run_with_isolation(
 
     generated_sql = ""
     if compilable:
-        batch_rules = [r for _, r in compilable]
+        batch_rules, references = apply_baseline(
+            [r for _, r in compilable], baseline_provider
+        )
         try:
             batch_results, generated_sql = _run_batch(
                 batch_rules, table, dialect, execute_row, total_rows, global_filter
@@ -81,7 +87,7 @@ def run_with_isolation(
                 results[i] = res
         except Exception:
             # Fallback: one query per rule so a single bad rule cannot sink the run
-            for i, rule in compilable:
+            for (i, _), rule in zip(compilable, batch_rules, strict=True):
                 try:
                     single, _ = _run_batch(
                         [rule], table, dialect, execute_row, total_rows, global_filter
@@ -89,5 +95,8 @@ def run_with_isolation(
                     results[i] = single[0]
                 except Exception as e:
                     results[i] = build_error_result(rule, f"Error: {e}")
+        mark_baseline(
+            [cast(ValidationResult, results[i]) for i, _ in compilable], references
+        )
 
     return [r for r in results if r is not None], generated_sql

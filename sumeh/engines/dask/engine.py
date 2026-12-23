@@ -10,6 +10,12 @@ from typing import List, Optional
 import dask
 import dask.dataframe as dd
 
+from sumeh.core.baseline import (
+    BaselineProvider,
+    apply_baseline,
+    check_baseline_provider,
+    mark_baseline,
+)
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.engine_support import (
     build_error_result,
@@ -77,11 +83,25 @@ def _safe_evaluate(rule: RuleDefinition, raw_val, total_rows: int) -> Validation
 
 
 def validate(
-    df: dd.DataFrame, rules: List[RuleDefinition], baseline_provider=None
+    df: dd.DataFrame,
+    rules: List[RuleDefinition],
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
+    """
+    Validate a Dask DataFrame.
+
+    Args:
+        df: DataFrame to validate.
+        rules: Validation rules.
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
+    """
+    check_baseline_provider(baseline_provider)
     start_time = time.time()
 
     runnable, skipped = split_skipped(rules)
+    runnable, references = apply_baseline(runnable, baseline_provider)
 
     lazy_total_rows = df.map_partitions(len).sum()
 
@@ -159,6 +179,7 @@ def validate(
             )
 
     executed = [s for s in slots if s is not None]
+    mark_baseline(executed, references)
     return ValidationReport(
         results=merge_results(len(rules), executed, skipped),
         total_rows=total_rows,

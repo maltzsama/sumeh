@@ -212,6 +212,40 @@ no engine runs them: the manifest lists no engine for them and a rule that uses
 one is an `ERROR` that says so. `has_entropy` and `validate_schema` are not
 implemented on the SQL engines either, and the manifest does not list them.
 
+**M. Baseline.** A table-level rule that compares a number (`has_min`,
+`has_max`, `has_sum`, `has_mean`, `has_std`, `has_cardinality`, `has_entropy`)
+and has no `value` (`None` or `NaN`) takes its expected value from the `baseline_provider`
+argument of `validate()`. A rule with a `value` never consults it, and neither
+do row-level rules, `satisfies` and `validate_schema`. The provider is one of:
+
+- a `ValidationReport`: the reference is the `actual_value` of the result with
+  the same rule id, whatever its status. Nothing else is compared, not even
+  `check_type` and `field`. Results with the same id and different values are
+  ambiguous. `SKIPPED` results are ignored;
+- a function `rule -> number | None`, called once per rule and run.
+
+Any other type raises `TypeError`. The reference must be a finite number (`int`,
+`float`, `Decimal` or a NumPy number, not `bool`). Without one (unknown id,
+`None`, `NaN`, infinite, another type, or an exception raised by the function)
+that rule is an `ERROR` whose message starts with `No baseline value`, and
+`actual_value` still holds the measured metric, so the report of a first run can
+be the baseline of the next one. The other rules are not affected.
+
+`tolerance` works as with `value`: relative to the reference, absolute when the
+reference is `0`, exact when unset. When the reference is used, it is the
+`expected_value` of the result, `metadata["expected_source"]` is `"baseline"`
+and a `FAIL` message ends with `(expected value from baseline)`. The rules passed
+to `validate()` are not modified and `rule_id` does not change.
+
+The derived rule id is stable between runs of the same definition and changes
+with `check_type`, `field`, `value`, `threshold`, `tolerance` and `filter`. Set
+an `id` to keep the match when the definition changes.
+
+Every engine that runs table-level rules supports this, within the rules it
+runs. On Ray Data, which runs none, passing a provider emits a `UserWarning`;
+PyFlink has no such parameter. The OpenMetadata exporter lists a rule without
+`value` as unsupported.
+
 Notes: Ray Data does not implement the uniqueness rules, `is_equal_than`,
 `validate_date_format`, `satisfies` or any table-level rule.
 

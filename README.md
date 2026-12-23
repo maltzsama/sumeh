@@ -127,6 +127,7 @@ Field semantics are in [Defining Rules](#defining-rules); the report (`pass_rate
   - [Aggregations *(Table-level)*](#aggregations-table-level)
   - [Schema](#schema)
 - [Defining Rules](#defining-rules)
+  - [Baseline](#baseline-compare-with-a-previous-run)
   - [Column names](#column-names)
   - [Loading from CSV](#loading-from-csv)
 - [The ValidationReport](#the-validationreport)
@@ -488,6 +489,56 @@ RuleDefinition(field="email", check_type="is_complete", id="br_email_complete", 
 ```
 
 The behaviour every engine shares (NULL handling in value rules, regex search semantics, uniqueness, date rules and the "today" clock) is specified in [Rules & Definitions: Semantics](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
+
+### Baseline: compare with a previous run
+
+Leave `value` out of a table-level rule to compare the metric with a reference instead of a fixed number, and pass the reference as `baseline_provider`. This finds problems that no single row shows: half of a load missing, a unit change, rows duplicated by a join.
+
+The provider can be the `ValidationReport` of a previous run. Its results are matched by rule id, and `actual_value` is the reference:
+
+```python
+import pandas as pd
+from sumeh import pandas
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+rule = RuleDefinition(field="price", check_type="has_mean", tolerance=0.1)  # no value
+
+df_yesterday = pd.DataFrame({"price": [10.0, 11.0, 12.0]})
+df_today = pd.DataFrame({"price": [1000.0, 1100.0, 1200.0]})  # now in cents
+
+# First run: there is nothing to compare with, so the rule is an ERROR,
+# but the report already holds the measured mean
+yesterday = pandas.validate(df_yesterday, [rule])
+
+today = pandas.validate(df_today, [rule], baseline_provider=yesterday)
+print(today.results[0].message)
+# Expected 11.0, got 1100.0 (tolerance 0.1) (expected value from baseline)
+```
+
+It can also be a function that receives the rule and returns a number, or `None` when there is none. Use it when the references are stored somewhere else:
+
+```python
+import pandas as pd
+from sumeh import pandas
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+history = {"price_mean": 11.0}  # for example, read from a table of metrics
+
+rule = RuleDefinition(field="price", check_type="has_mean", tolerance=0.1, id="price_mean")
+df = pd.DataFrame({"price": [10.5, 11.0, 12.0]})
+
+report = pandas.validate(df, [rule], baseline_provider=lambda rule: history.get(rule.id))
+print(report.ok)  # True
+
+# Store the measured values for the next run
+history.update({r.rule_id: r.actual_value for r in report.results})
+```
+
+- The reference is taken from a previous result whatever its status, a failed run included: the next run compares with the data of the last one, not with the last good one. Keep the report or the values of the last accepted run if that is not what you want.
+- A rule's own `value` always wins. An empty cell in a rules table (`None` or `NaN`) counts as no `value`.
+- Set an `id` on the rule to keep the match across rule changes. The derived id changes with `value`, `tolerance`, `threshold` and `filter`.
+
+See [Baseline](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics) for all the semantics.
 
 ### Column names
 

@@ -12,6 +12,7 @@ import pandas as pd
 import sqlglot
 import sqlglot.expressions as exp
 
+from sumeh.core.baseline import BaselineProvider, check_baseline_provider
 from sumeh.core.engine_support import (
     build_error_result,
     merge_results,
@@ -68,7 +69,7 @@ def validate(
     df: Any | str | duckdb.DuckDBPyRelation,
     rules: List[RuleDefinition],
     connection: Optional[duckdb.DuckDBPyConnection] = None,
-    baseline_provider=None,
+    baseline_provider: Optional[BaselineProvider] = None,
     table_name: str = "dataset",
     bifurcate: bool = False,
 ) -> ValidationReport:
@@ -83,11 +84,14 @@ def validate(
               ("data.csv", or "'dir/data.parquet'" with quotes).
         rules: Validation rules
         connection: Optional existing connection. Required if df is a string.
-        baseline_provider: Unused.
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
         table_name: Name under which a DataFrame or relation is registered.
         bifurcate: Also build the annotated DataFrame for report.df and
             report.split().
     """
+    check_baseline_provider(baseline_provider)
     start_time = time.time()
     con = None
     should_close = False
@@ -143,6 +147,7 @@ def validate(
                 "duckdb",
                 lambda sql: con.execute(sql).fetchone(),
                 total_rows=total_rows,
+                baseline_provider=baseline_provider,
             )
         results = merge_results(len(rules), executed, skipped)
         _flag_unevaluable_satisfies(con, table_name, rules, results)

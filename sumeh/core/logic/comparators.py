@@ -236,6 +236,11 @@ class GenericConstraint:
         )
 
 
+def missing_expected_message(check_type: str, expected: Any) -> str:
+    """ERROR message of an aggregation rule without a usable expected value."""
+    return f"Expected value must be a finite number for {check_type}, got {expected!r}"
+
+
 class AggregationConstraint:
     """
     A constraint validator for aggregation-based metrics.
@@ -345,8 +350,7 @@ class AggregationConstraint:
                 ValidationStatus.ERROR,
                 expected,
                 actual,
-                f"Expected value must be a finite number for {rule.check_type}, "
-                f"got {expected!r}",
+                missing_expected_message(rule.check_type, expected),
                 None,
             )
 

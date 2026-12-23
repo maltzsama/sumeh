@@ -5,11 +5,17 @@ Uses Bulk Error Aggregation to avoid loop overhead and schema mismatches.
 """
 
 import time
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import numpy as np
 import polars as pl
 
+from sumeh.core.baseline import (
+    BaselineProvider,
+    apply_baseline,
+    check_baseline_provider,
+    mark_baseline,
+)
 from sumeh.core import clock
 from sumeh.core.models.validation import (
     ValidationReport,
@@ -41,8 +47,21 @@ ERROR_SCHEMA: dict[str, type[pl.DataType]] = {
 
 
 def validate(
-    df: pl.DataFrame, rules: List[RuleDefinition], baseline_provider=None
+    df: pl.DataFrame,
+    rules: List[RuleDefinition],
+    baseline_provider: Optional[BaselineProvider] = None,
 ) -> ValidationReport:
+    """
+    Validate a Polars DataFrame.
+
+    Args:
+        df: DataFrame to validate.
+        rules: Validation rules.
+        baseline_provider: Expected value of the table-level rules that have no
+            ``value``: a previous ``ValidationReport`` (matched by rule id) or a
+            function ``rule -> number | None``. Other types raise ``TypeError``.
+    """
+    check_baseline_provider(baseline_provider)
     start_time = time.time()
     timestamp = clock.utcnow().isoformat()
 
@@ -170,10 +189,13 @@ def _validate_row_level(
 
 
 def _validate_table_level(
-    df: pl.DataFrame, rules: List[RuleDefinition], baseline_provider
+    df: pl.DataFrame,
+    rules: List[RuleDefinition],
+    baseline_provider: Optional[BaselineProvider],
 ) -> List[ValidationResult]:
     """Execute table-level validations."""
     results = []
+    rules, references = apply_baseline(rules, baseline_provider)
 
     for rule in rules:
         skip_reason = rule.get_skip_reason("TABLE", "polars")
@@ -226,4 +248,5 @@ def _validate_table_level(
                 )
             )
 
+    mark_baseline(results, references)
     return results
