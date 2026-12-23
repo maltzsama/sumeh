@@ -2,6 +2,8 @@
 Table references are built with sqlglot, never interpolated (#25).
 """
 
+import re
+
 import duckdb
 import pandas as pd
 import pytest
@@ -318,3 +320,32 @@ def test_duckdb_validates_dataframe_columns_with_odd_names(field, bifurcate):
         "PASS",
     ]
     assert report.results[0].field == field
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    ["duckdb", "bigquery", "snowflake", "redshift", "athena", "trino", "doris"],
+)
+@pytest.mark.parametrize("field", ["order", "ORDER", "select", "group"])
+def test_reserved_words_are_quoted(field, dialect):
+    rules = [
+        RuleDefinition(field=field, check_type="is_complete"),
+        RuleDefinition(field=field, check_type="is_unique"),
+        RuleDefinition(field=field, check_type="has_pattern", value="a"),
+        RuleDefinition(field=field, check_type="is_past_date"),
+        RuleDefinition(field="x", check_type="is_equal_than", value=field),
+        RuleDefinition(field=field, check_type="has_sum", value=1),
+    ]
+    for rule in rules:
+        sql = compile_rules_to_sql([rule], "t", dialect=dialect)[0]
+        mentions = re.findall(rf"(.?)\b{field}\b(?! BY)(.?)", sql)
+        assert mentions
+        assert {pair for pair in mentions if pair[0] not in ('"', "`")} == set(), sql
+
+
+@pytest.mark.parametrize("field", ["database", "schema", "view", "left", "date"])
+def test_snowflake_keywords_valid_as_columns_stay_unquoted(field):
+    """They can be created unquoted, so quoting would miss the upper-case name."""
+    rule = RuleDefinition(field=field, check_type="is_complete")
+    sql = compile_rules_to_sql([rule], "t", dialect="snowflake")[0]
+    assert f"NOT {field} IS NULL" in sql

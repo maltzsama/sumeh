@@ -144,7 +144,11 @@ class FakeAthenaClient:
             "ResultSet": {
                 "Rows": [
                     {"Data": [{"VarCharValue": "h"} for _ in row]},
-                    {"Data": [{} if v is None else {"VarCharValue": str(v)} for v in row]},
+                    {
+                        "Data": [
+                            {} if v is None else {"VarCharValue": str(v)} for v in row
+                        ]
+                    },
                 ]
             }
         }

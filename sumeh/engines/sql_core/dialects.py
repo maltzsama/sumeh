@@ -31,6 +31,40 @@ FILTER_CLAUSE_DIALECTS = frozenset(
 # other engine without FILTER (Redshift, Doris) gets a CASE WHEN expression.
 _IF_FUNCTION = {"bigquery": "IF", "snowflake": "IFF"}
 
+# Words Snowflake does not accept as an unquoted column reference. The words of
+# the same page that are only restricted in SHOW commands or FROM clauses
+# (DATABASE, SCHEMA, VIEW, LEFT, ...) are valid column names: quoting them would
+# make them case-sensitive.
+#   https://docs.snowflake.com/en/sql-reference/reserved-keywords
+_RESERVED = frozenset(
+    """
+    ALL ALTER AND ANY AS BETWEEN BY CASE CAST CHECK COLUMN CONNECT CONSTRAINT
+    CREATE CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER
+    DELETE DISTINCT DROP ELSE EXISTS FALSE FOLLOWING FOR FROM GRANT GROUP HAVING
+    ILIKE IN INCREMENT INSERT INTERSECT INTO IS LIKE LOCALTIME LOCALTIMESTAMP
+    MINUS NOT NULL OF ON OR ORDER QUALIFY REGEXP REVOKE RLIKE ROW ROWS SAMPLE
+    SELECT SET SOME START TABLE TABLESAMPLE THEN TO TRIGGER TRUE TRY_CAST UNION
+    UNIQUE UPDATE VALUES WHEN WHENEVER WHERE WINDOW WITH
+    """.split()
+)
+
+
+# sqlglot quotes no reserved word on Snowflake, and which ones it quotes on the
+# other engines depends on its version. Those engines ignore the case of column
+# names even when quoted, so the same list is safe there.
+_QUOTE_RESERVED_DIALECTS = frozenset(
+    {"snowflake", "duckdb", "bigquery", "redshift", "athena", "trino", "doris"}
+)
+
+
+def _quote_reserved(expression: exp.Expression) -> exp.Expression:
+    """Quote the columns of ``expression`` named like a reserved word."""
+    expression = expression.copy()
+    for column in expression.find_all(exp.Column):
+        if column.name.upper() in _RESERVED:
+            column.this.set("quoted", True)
+    return expression
+
 
 def _conditional(
     dialect: Optional[str], condition: exp.Expression, value: exp.Expression
@@ -234,9 +268,12 @@ def adapt_for_dialect(
       (BigQuery ``SAFE_CAST`` and DuckDB/Trino/Athena/Databricks ``TRY_CAST``
       render natively).
     * ``STDDEV`` is always the sample estimator (``STDDEV_SAMP``).
+    * A column named like a reserved word (``order``) is quoted.
     """
     if not dialect:
         return expression
+    if dialect in _QUOTE_RESERVED_DIALECTS:
+        expression = _quote_reserved(expression)
 
     def rewrite(node: exp.Expression) -> exp.Expression:
         if dialect == "snowflake" and isinstance(node, exp.RegexpLike):
