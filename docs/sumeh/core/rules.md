@@ -17,14 +17,28 @@ names, `"k,s"`, in both `ValidationResult.field` and `_dq_errors[].field`.
 
 **Column names.** `field` is the exact name of one column, never a SQL
 expression: `a.b`, `a,b`, `x ` (trailing space), `'q'` and `[z]` are valid names.
-The SQL engines quote such names as one identifier; plain names (letters,
-digits, `_` and `$`, not starting with a digit or `$`) stay unquoted and follow
-the case folding of the warehouse. Do not quote the name yourself, and do not
-use `a.b` to reach a struct field or a qualified column. A string written as a
-bracketed list with a comma, `"[a, b]"`, is a list of columns.
-`RuleDefinition.from_dict` is more lenient for compatibility: it also splits
-`"a,b"` into two columns and strips outer quotes, brackets and spaces. Pass a
-one-item list, `{"field": ["a,b"]}`, to name such a column there.
+The same holds for the column named in the `value` of `is_equal_than`.
+
+- The SQL engines quote such names as one identifier. Do not quote the name
+  yourself: the quotes would become part of it.
+- Plain names (letters, digits, `_` and `$`, not starting with a digit or `$`)
+  stay unquoted and follow the case folding of the warehouse. On Snowflake
+  `email` therefore means `EMAIL`; reach a column created as `"email"` through
+  `satisfies` or a view.
+- `a.b` does not reach a struct field or a qualified column. Use `satisfies`
+  (`a.b IS NOT NULL`) or a view.
+- Known limits: PySpark returns an `ERROR` for a name that contains a dot, and
+  PyFlink supports only plain names (letters, digits and `_`).
+- A string written as a bracketed list with a comma, `"[a, b]"`, is a list of
+  columns.
+
+Up to 3.4 `field` was parsed instead; see
+[Upgrading to 3.5](../../index.md#upgrading-to-35).
+
+`RuleDefinition.from_dict` parses text more leniently, for compatibility: it
+splits `"a,b"` into two columns and strips outer quotes, brackets and spaces.
+Pass a one-item list to name such a column there: `{"field": ["a,b"]}`, or the
+text `["a,b"]` in a rules table.
 
 **A. Missing values in value rules are ignored.** `NULL`, `None`, `NaN`,
 `pd.NA` and `NaT` make the row pass for: `is_equal`, `is_greater_than`,

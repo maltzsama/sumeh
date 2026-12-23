@@ -150,6 +150,7 @@ v2.0 is a complete rewrite. The architecture is different, the API is different,
     - [Aggregations *(Table-level)*](#aggregations-table-level)
     - [Schema](#schema)
   - [Defining Rules](#defining-rules)
+    - [Column names](#column-names)
     - [Loading from CSV](#loading-from-csv)
   - [The ValidationReport](#the-validationreport)
   - [Bifurcation](#bifurcation)
@@ -163,6 +164,7 @@ v2.0 is a complete rewrite. The architecture is different, the API is different,
   - [CLI](#cli)
   - [Architecture](#architecture)
     - [Design Decisions](#design-decisions)
+  - [Upgrading to 3.5](#upgrading-to-35)
   - [Migrating from v1.x](#migrating-from-v1x)
     - [Import pattern](#import-pattern)
     - [Rule class](#rule-class)
@@ -468,7 +470,7 @@ Rules are `RuleDefinition` dataclasses (`from sumeh.core.rules.rule_definition i
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `field` | `str \| list[str]` | Column(s) to validate. Use a list for multi-column rules. |
+| `field` | `str \| list[str]` | Exact name of the column to validate, not a SQL expression (see [Column names](#column-names)). Use a list for multi-column rules. |
 | `check_type` | `str` | Rule identifier from the manifest |
 | `value` | `Any` | The rule parameter: expected value for aggregations, regex for `has_pattern`, `[min, max]` for `is_between` and `is_date_between`, the list of values for `is_contained_in` / `not_contained_in`, a SQL condition for `satisfies`, a `strftime` format for `validate_date_format`, the expected schema (`{column: type}` dict, JSON or `SchemaDef`) for `validate_schema` |
 | `threshold` | `float` | Row-level rules only: minimum pass rate (0.0–1.0). Default `1.0`. |
@@ -502,6 +504,37 @@ RuleDefinition(field="email", check_type="is_complete", id="br_email_complete", 
 ```
 
 The behaviour every engine shares (NULL handling in value rules, regex search semantics, uniqueness, date rules and the "today" clock) is specified in [Rules & Definitions: Semantics](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
+
+### Column names
+
+`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list. Two engines are more limited: PySpark returns an `ERROR` for names that contain a dot, and PyFlink supports only plain names (letters, digits and `_`).
+
+To check something that is not a plain column, such as a field inside a struct, write the condition in SQL with `satisfies`:
+
+```python
+import duckdb
+from sumeh import duckdb as sumeh_duckdb
+from sumeh.core.rules.rule_definition import RuleDefinition
+
+conn = duckdb.connect()
+conn.execute("""
+    CREATE TABLE customers AS
+    SELECT {'city': 'Recife'} AS address, 10 AS "order.total"
+""")
+
+rules = [
+    # A column whose name contains a dot
+    RuleDefinition(field="order.total", check_type="is_positive"),
+    # The field `city` of the struct column `address`
+    RuleDefinition(field="address", check_type="satisfies", value="address.city IS NOT NULL"),
+]
+report = sumeh_duckdb.validate("customers", rules, connection=conn)
+assert report.ok
+```
+
+`satisfies` fails the rows where the condition is `NULL`. For the other checks (uniqueness, aggregations), create a view that exposes the value as a column.
+
+`RuleDefinition.from_dict` parses text more leniently: see the [full specification](https://maltzsama.github.io/sumeh/sumeh/core/rules/#semantics).
 
 ### Loading from CSV
 
@@ -998,6 +1031,29 @@ sanitization is the caller's responsibility, as with any parameterized query lay
 **Fail-condition pattern for PySpark.** Analyzers return `Column` expressions, and the good/bad split is built from those same expressions as lazy Spark columns: failing row ids are never collected to the driver, so bifurcation does not risk a driver OOM. The per-rule metrics are computed together in one `df.agg(...)` over the same expressions (plus one `groupBy` job per distinct key set for uniqueness rules).
 
 **One annotation per row.** Row-level rules populate a per-row `_dq_errors` column, and the good/bad split is derived from it, so the split needs no extra joins or second pass over the rules.
+
+---
+
+## Upgrading to 3.5
+
+**`field` is now the exact name of the column.** Up to 3.4, Sumeh split it at commas and removed quotes and spaces around it, and the SQL engines then parsed it as SQL. Rules that use plain column names, lists or the `"[col1,col2]"` notation do not change. Check your rules for the cases below.
+
+On every engine, for rules built with `RuleDefinition(...)` or loaded with `load_rules_csv` (`RuleDefinition.from_dict` still parses these as before):
+
+| `field` in your rule | Up to 3.4 | From 3.5 | Write instead |
+|---|---|---|---|
+| `"a,b"` | The columns `a` and `b` | One column named `a,b` | `["a", "b"]` in Python, `"[a,b]"` in CSV |
+| `'"my col"'` (quotes inside the text) | The column `my col` | A column whose name includes the quotes | `my col` |
+| `"email "` (space at either end) | The column `email` | A column whose name includes the space | `email` |
+
+On the SQL engines (DuckDB, BigQuery, Snowflake, Redshift, Athena, Trino and Doris), however the rule was loaded:
+
+| `field` in your rule | Up to 3.4 | From 3.5 | Write instead |
+|---|---|---|---|
+| `address.city` (struct field) | The field `city` of `address` | One column named `address.city` | `satisfies` with `address.city IS NOT NULL`, or a view |
+| `orders.amount` (qualified column) | The column `amount` | One column named `orders.amount` | `amount` |
+
+The SQL cases also apply to the column named in the `value` of `is_equal_than`. `filter` and `satisfies` are still SQL. An affected rule normally comes back as `ERROR` because the column does not exist, so run your rules once after upgrading and look at `report.errors`. See [Column names](#column-names).
 
 ---
 
