@@ -461,6 +461,60 @@ def _extract_actual_schema(obj: Any) -> Dict[str, dict]:
     )
 
 
+def _extract_spark_schema_entry(field: Any) -> Dict[str, Any]:
+    """Build SchemaDef dict entry for a Spark StructField."""
+    dtype = field.dataType
+    field_data: Dict[str, Any] = {
+        "type": _to_canonical_type(dtype.simpleString()),
+        "nullable": field.nullable,
+    }
+
+    comment = field.metadata.get("comment", "") if hasattr(field, "metadata") else ""
+    if comment:
+        field_data["expected_comment"] = comment
+        field_data["require_comment"] = True
+
+    # Extract array element type
+    if hasattr(dtype, "elementType"):
+        field_data["element_type"] = _to_canonical_type(
+            dtype.elementType.simpleString()
+        )
+
+    # Extract nested fields
+    if hasattr(dtype, "fields"):
+        field_data["fields"] = _schema_entries(dtype)
+    elif hasattr(dtype, "elementType") and hasattr(dtype.elementType, "fields"):
+        field_data["fields"] = _schema_entries(dtype.elementType)
+        field_data["type"] = "array"
+
+    return field_data
+
+
+def _schema_entries(obj: Any) -> Dict[str, Any]:
+    """SchemaDef dict of a DataFrame, a Spark StructType or a dict."""
+    # Dict (for testing)
+    if isinstance(obj, dict):
+        return {str(k): {"type": _to_canonical_type(str(v))} for k, v in obj.items()}
+
+    # PySpark DataFrame or StructType
+    spark_fields = _get_spark_fields(obj)
+    if spark_fields is not None:
+        return {f.name: _extract_spark_schema_entry(f) for f in spark_fields}
+
+    # Pandas / Polars / Dask
+    if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
+        return {str(c): _extract_df_schema_entry(obj[c].dtype) for c in obj.columns}
+
+    # Unsupported type
+    supported_types = (
+        "PySpark DataFrame, Pandas DataFrame, Polars DataFrame, Dask DataFrame, or dict"
+    )
+    raise TypeError(
+        f"Cannot extract schema from {type(obj).__name__}. "
+        f"Supported types: {supported_types}"
+    )
+
+
 def extract_schema(obj: Any, as_json: bool = False) -> Dict[str, Any] | str:
     """
     Extract schema from DataFrame and convert to SchemaDef format.
@@ -475,63 +529,5 @@ def extract_schema(obj: Any, as_json: bool = False) -> Dict[str, Any] | str:
     Raises:
         TypeError: If object type is not supported
     """
-    extracted = {}
-
-    # Dict (for testing)
-    if isinstance(obj, dict):
-        extracted = {
-            str(k): {"type": _to_canonical_type(str(v))} for k, v in obj.items()
-        }
-        return json.dumps(extracted, indent=2) if as_json else extracted
-
-    # PySpark DataFrame or StructType
-    spark_fields = _get_spark_fields(obj)
-    if spark_fields is not None:
-        for field in spark_fields:
-            dtype = field.dataType
-
-            field_data = {
-                "type": _to_canonical_type(dtype.simpleString()),
-                "nullable": field.nullable,
-            }
-
-            # Extract comment
-            comment = (
-                field.metadata.get("comment", "") if hasattr(field, "metadata") else ""
-            )
-            if comment:
-                field_data["expected_comment"] = comment
-                field_data["require_comment"] = True
-
-            # Extract array element type
-            if hasattr(dtype, "elementType"):
-                field_data["element_type"] = _to_canonical_type(
-                    dtype.elementType.simpleString()
-                )
-
-            # Extract nested fields
-            if hasattr(dtype, "fields"):
-                field_data["fields"] = extract_schema(dtype)
-            elif hasattr(dtype, "elementType") and hasattr(dtype.elementType, "fields"):
-                field_data["fields"] = extract_schema(dtype.elementType)
-                field_data["type"] = "array"
-
-            extracted[field.name] = field_data
-
-        return json.dumps(extracted, indent=2) if as_json else extracted
-
-    # Pandas / Polars / Dask
-    if hasattr(obj, "dtypes") and hasattr(obj, "columns"):
-        for col in obj.columns:
-            extracted[str(col)] = _extract_df_schema_entry(obj[col].dtype)
-
-        return json.dumps(extracted, indent=2) if as_json else extracted
-
-    # Unsupported type
-    supported_types = (
-        "PySpark DataFrame, Pandas DataFrame, Polars DataFrame, Dask DataFrame, or dict"
-    )
-    raise TypeError(
-        f"Cannot extract schema from {type(obj).__name__}. "
-        f"Supported types: {supported_types}"
-    )
+    extracted = _schema_entries(obj)
+    return json.dumps(extracted, indent=2) if as_json else extracted

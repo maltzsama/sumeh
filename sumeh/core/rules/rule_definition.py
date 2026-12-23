@@ -284,39 +284,30 @@ class RuleDefinition:
         if not field_str:
             return ""
 
-        # Handle list notation: "[col1, col2]"
+        # List notation: "[col1, col2]"
         if field_str.startswith("[") and field_str.endswith("]"):
-            inner = field_str[1:-1].strip()
-            if not inner:
-                return ""
+            return RuleDefinition._parse_bracketed_field(field_str)
 
-            try:
-                result = ast.literal_eval(field_str)
-                if isinstance(result, list):
-                    return RuleDefinition._parse_field(result)
-            except (ValueError, SyntaxError):
-                pass
+        return RuleDefinition._split_columns(field_str)
 
-            if "," in inner:
-                items = [
-                    item.strip(" \"'") for item in inner.split(",") if item.strip()
-                ]
-                if len(items) > 1:
-                    return items
-                return items[0] if items else ""
-            else:
-                return inner.strip(" \"'")
+    @staticmethod
+    def _parse_bracketed_field(field_str: str) -> str | List[str]:
+        """Parse ``[col1, col2]``, with or without quotes around the names."""
+        try:
+            result = ast.literal_eval(field_str)
+            if isinstance(result, list) and result:
+                return RuleDefinition._parse_field(result)
+        except (ValueError, SyntaxError):
+            pass
+        return RuleDefinition._split_columns(field_str[1:-1].strip())
 
-        # Handle comma-separated: "col1, col2"
-        elif "," in field_str:
-            items = [
-                item.strip(" \"'") for item in field_str.split(",") if item.strip()
-            ]
-            if len(items) > 1:
-                return items
-            return items[0] if items else ""
-
-        return field_str.strip(" \"'")
+    @staticmethod
+    def _split_columns(text: str) -> str | List[str]:
+        """Split ``col1, col2``; a single name is returned as a string."""
+        items = [item.strip(" \"'") for item in text.split(",") if item.strip()]
+        if len(items) > 1:
+            return items
+        return items[0] if items else ""
 
     @staticmethod
     def _parse_value(value_input: Any) -> Any:
