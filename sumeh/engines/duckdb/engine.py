@@ -5,7 +5,7 @@ No file reading magic. User must provide loaded object or table name.
 
 import time
 from datetime import datetime, timezone
-from typing import List, Any, Optional, cast
+from typing import List, Any, Optional, Tuple, cast
 
 import duckdb
 import pandas as pd
@@ -65,6 +65,84 @@ def _object_name(table_name: str) -> str:
     return table.name
 
 
+def _require_connection(
+    connection: Optional[duckdb.DuckDBPyConnection],
+) -> duckdb.DuckDBPyConnection:
+    if not connection:
+        raise ValueError(
+            "If 'df' is a table name (str), you MUST provide the 'connection'."
+        )
+    return connection
+
+
+def _count_named_table(
+    con: duckdb.DuckDBPyConnection, table_name: str
+) -> Optional[int]:
+    """Row count of an existing table; None if it cannot be queried."""
+    count_sql = count_query(table_name, "duckdb")  # rejects invalid names
+    try:
+        return _fetch_scalar(con=con, sql=count_sql)
+    except Exception:
+        return None
+
+
+def _register_object(con: duckdb.DuckDBPyConnection, table_name: str, df: Any) -> int:
+    """Expose a relation or in-memory DataFrame as ``table_name``; count its rows."""
+    if isinstance(df, duckdb.DuckDBPyRelation):
+        df.create_view(table_name, replace=True)
+    else:  # In-memory DataFrame (pandas, polars, arrow)
+        con.register(table_name, df)
+        if hasattr(df, "__len__"):
+            return len(df)
+    return _fetch_scalar(con=con, sql=count_query(table_name, "duckdb"))
+
+
+def _run_rules(
+    con: duckdb.DuckDBPyConnection,
+    table_name: str,
+    rules: List[RuleDefinition],
+    total_rows: int,
+    baseline_provider: Optional[BaselineProvider],
+) -> Tuple[list, str]:
+    """
+    SQL aggregated validation (single query, per-rule isolation on failure).
+
+    Returns ``(results, generated_sql)``.
+    """
+    runnable, skipped = split_skipped(rules, supports_filter=True)
+    executed: list = []
+    generated_sql = ""
+    if runnable:
+        executed, generated_sql = run_with_isolation(
+            runnable,
+            table_name,
+            "duckdb",
+            lambda sql: con.execute(sql).fetchone(),
+            total_rows=total_rows,
+            baseline_provider=baseline_provider,
+        )
+    results = merge_results(len(rules), executed, skipped)
+    _flag_unevaluable_satisfies(con, table_name, rules, results)
+    return results, generated_sql
+
+
+def _error_report(message: str, start_time: float) -> ValidationReport:
+    return ValidationReport(
+        results=[],
+        total_rows=0,
+        execution_time_ms=(time.time() - start_time) * 1000,
+        engine="duckdb",
+        error_message=message,
+    )
+
+
+def _close_quietly(con: duckdb.DuckDBPyConnection) -> None:
+    try:
+        con.close()
+    except Exception:
+        pass
+
+
 def validate(
     df: Any | str | duckdb.DuckDBPyRelation,
     rules: List[RuleDefinition],
@@ -96,61 +174,25 @@ def validate(
     con = None
     should_close = False
 
-    generated_sql = ""
-
     try:
-        if isinstance(df, duckdb.DuckDBPyRelation):
-            table_name = _object_name(table_name)
-            con = connection or _new_connection()
-            should_close = connection is None
-            df.create_view(table_name, replace=True)
-
-            total_rows = _fetch_scalar(con=con, sql=count_query(table_name, "duckdb"))
-
-        elif isinstance(df, str):
-            if not connection:
-                raise ValueError(
-                    "If 'df' is a table name (str), you MUST provide the 'connection'."
-                )
-            con = connection
+        if isinstance(df, str):
+            con = _require_connection(connection)
             table_name = df
-            count_sql = count_query(table_name, "duckdb")  # rejects invalid names
-            try:
-                total_rows = _fetch_scalar(con=con, sql=count_sql)
-            except Exception:
-                return ValidationReport(
-                    results=[],
-                    total_rows=0,
-                    engine="duckdb",
-                    execution_time_ms=(time.time() - start_time) * 1000,
-                    error_message=f"Table '{table_name}' not found in provided connection.",
+            total_rows = _count_named_table(con, table_name)
+            if total_rows is None:
+                return _error_report(
+                    f"Table '{table_name}' not found in provided connection.",
+                    start_time,
                 )
-
-        else:  # In-memory DataFrame (pandas, polars, arrow)
+        else:  # Relation or in-memory DataFrame
             table_name = _object_name(table_name)
             con = connection or _new_connection()
             should_close = connection is None
-            con.register(table_name, df)
-            total_rows = (
-                len(df)
-                if hasattr(df, "__len__")
-                else _fetch_scalar(con, count_query(table_name, "duckdb"))
-            )
+            total_rows = _register_object(con, table_name, df)
 
-        # --- SQL aggregated validation (single query, per-rule isolation on failure) ---
-        runnable, skipped = split_skipped(rules, supports_filter=True)
-        executed: list = []
-        if runnable:
-            executed, generated_sql = run_with_isolation(
-                runnable,
-                table_name,
-                "duckdb",
-                lambda sql: con.execute(sql).fetchone(),
-                total_rows=total_rows,
-                baseline_provider=baseline_provider,
-            )
-        results = merge_results(len(rules), executed, skipped)
-        _flag_unevaluable_satisfies(con, table_name, rules, results)
+        results, generated_sql = _run_rules(
+            con, table_name, rules, total_rows, baseline_provider
+        )
 
         # --- Bifurcation (optional) ---
         df_validated = None
@@ -173,19 +215,10 @@ def validate(
         )
 
     except Exception as e:
-        return ValidationReport(
-            results=[],
-            total_rows=0,
-            execution_time_ms=(time.time() - start_time) * 1000,
-            engine="duckdb",
-            error_message=f"DuckDB Engine Error: {str(e)}",
-        )
+        return _error_report(f"DuckDB Engine Error: {str(e)}", start_time)
     finally:
         if should_close and con:
-            try:
-                con.close()
-            except Exception:
-                pass
+            _close_quietly(con)
 
 
 _ERROR_FIELDS = (
