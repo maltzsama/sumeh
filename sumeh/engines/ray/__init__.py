@@ -15,7 +15,7 @@ from sumeh.engines.ray.engine import validate
 
 CAPABILITIES = {
     "schema_validation": True,
-    "profiling": True,
+    "profiling": False,  # DataProfiler raises NotImplementedError
     "aggregation_analyzers": True,
     "bifurcation": False,  # report has no df_validated; split() unsupported
     "streaming": True,  # Supports both batch and streaming

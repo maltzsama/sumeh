@@ -24,6 +24,17 @@ from sumeh.engines.dask.registry import get_analyzer, get_constraint
 # Configure logger
 logger = logging.getLogger("sumeh.dask")
 
+# Metadata key each constraint reads the failing row count from, when it is not
+# "fail_count"
+_COUNT_KEYS = {
+    "is_complete": "null_count",
+    "are_complete": "incomplete_count",
+    "is_unique": "duplicate_count",
+    "are_unique": "duplicate_count",
+    "is_primary_key": "duplicate_count",
+    "is_composite_key": "duplicate_count",
+}
+
 
 def _error(rule: RuleDefinition, message: str) -> ValidationResult:
     return build_error_result(rule, message)
@@ -42,6 +53,9 @@ def _evaluate(rule: RuleDefinition, raw_val, total_rows: int) -> ValidationResul
         fail_count = int(raw_val)
         metric_value = (total_rows - fail_count) / total_rows if total_rows > 0 else 1.0
         metadata = {"fail_count": fail_count, "total_count": total_rows}
+        count_key = _COUNT_KEYS.get(rule.check_type)
+        if count_key:
+            metadata[count_key] = fail_count
 
     metric_obj = MetricResult(
         metric_type=rule.check_type,

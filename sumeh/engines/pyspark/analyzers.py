@@ -38,6 +38,7 @@ from sumeh.core.logic.dates import (
 )
 from sumeh.core.models.metrics import MetricResult
 from sumeh.core.rules.rule_definition import RuleDefinition
+from sumeh.engines.pyspark.dataframe import column
 
 
 def _require_columns(df: DataFrame, *fields: str) -> None:
@@ -52,7 +53,7 @@ def _fields_of(rule: RuleDefinition) -> list:
 
 def _missing(df: DataFrame, field: str) -> Column:
     """Missing-value predicate: NULL, plus NaN for float/double columns."""
-    col = F.col(field)
+    col = column(field)
     if df.schema[field].simpleString() in ("double", "float"):
         return col.isNull() | F.isnan(col)
     return col.isNull()
@@ -208,7 +209,8 @@ class UniquenessAnalyzer(RowAnalyzer):
         # is_unique / are_unique ignore NULL keys (SQL UNIQUE semantics);
         # is_primary_key / is_composite_key fail them.
         null_key = reduce(lambda a, b: a | b, [_missing(df, f) for f in fields])
-        duplicated = F.count(F.lit(1)).over(Window.partitionBy(*fields)) > 1
+        window = Window.partitionBy(*[column(f) for f in fields])
+        duplicated = F.count(F.lit(1)).over(window) > 1
         if rule.check_type in ("is_primary_key", "is_composite_key"):
             return null_key | duplicated
         return ~null_key & duplicated
@@ -219,7 +221,7 @@ class UniquenessAnalyzer(RowAnalyzer):
         null_key = reduce(lambda a, b: a | b, [_missing(df, f) for f in fields])
         cnt = F.col("__sumeh_cnt")
         row = (
-            df.groupBy(*fields)
+            df.groupBy(*[column(f) for f in fields])
             .agg(F.count(F.lit(1)).alias("__sumeh_cnt"))
             .agg(
                 F.sum(F.when(null_key, cnt).otherwise(0)).alias("null_rows"),
@@ -276,23 +278,23 @@ class ComparisonAnalyzer(RowAnalyzer):
     @staticmethod
     def _raw_fail(field, check_type, threshold) -> Column:
         if check_type == "is_equal":
-            return F.col(field) != threshold
+            return column(field) != threshold
         if check_type == "is_greater_than":
-            return F.col(field) <= threshold
+            return column(field) <= threshold
         if check_type == "is_less_than":
-            return F.col(field) >= threshold
+            return column(field) >= threshold
         if check_type == "is_greater_or_equal_than":
-            return F.col(field) < threshold
+            return column(field) < threshold
         if check_type == "is_less_or_equal_than":
-            return F.col(field) > threshold
+            return column(field) > threshold
         if check_type == "is_positive":
-            return F.col(field) <= 0
+            return column(field) <= 0
         if check_type == "is_negative":
-            return F.col(field) >= 0
+            return column(field) >= 0
         if check_type == "is_in_millions":
-            return F.col(field) < 1_000_000
+            return column(field) < 1_000_000
         if check_type == "is_in_billions":
-            return F.col(field) < 1_000_000_000
+            return column(field) < 1_000_000_000
         raise ValueError(f"Unknown comparison: {check_type}")
 
     @classmethod
@@ -312,7 +314,7 @@ class BetweenAnalyzer(RowAnalyzer):
             raise ValueError("is_between requires value=[min, max]")
         min_val, max_val = bounds
         return _fail_where_present(
-            df, (F.col(field) < min_val) | (F.col(field) > max_val), field
+            df, (column(field) < min_val) | (column(field) > max_val), field
         )
 
     @classmethod
@@ -333,7 +335,7 @@ class ColumnComparisonAnalyzer(RowAnalyzer):
         if field not in df.columns or other_field not in df.columns:
             raise KeyError("Fields not found")
         return _fail_where_present(
-            df, F.col(field) != F.col(other_field), field, other_field
+            df, column(field) != column(other_field), field, other_field
         )
 
     @classmethod
@@ -356,9 +358,9 @@ class MembershipAnalyzer(RowAnalyzer):
         allowed_values = [v for v in allowed_values if v is not None]
 
         if rule.check_type in ["is_contained_in", "is_in"]:
-            fail = ~F.col(field).isin(allowed_values)
+            fail = ~column(field).isin(allowed_values)
         else:  # not_contained_in, not_in
-            fail = F.col(field).isin(allowed_values)
+            fail = column(field).isin(allowed_values)
         return _fail_where_present(df, fail, field)
 
     @classmethod
@@ -378,7 +380,7 @@ class PatternAnalyzer(RowAnalyzer):
         if not pattern:
             raise ValueError("Pattern required")
         # rlike is a search (unanchored); non-strings match their text form
-        text = F.col(field).cast("string")
+        text = column(field).cast("string")
         return _fail_where_present(df, ~text.rlike(pattern), field)
 
     @classmethod
@@ -393,7 +395,7 @@ class LegitAnalyzer(RowAnalyzer):
     def fail_condition(cls, df: DataFrame, rule: RuleDefinition) -> Column:
         field = str(rule.field)
         _require_columns(df, field)
-        return _missing(df, field) | ~F.col(field).cast("string").rlike(r"\S")
+        return _missing(df, field) | ~column(field).cast("string").rlike(r"\S")
 
 
 # DATE ANALYZERS
@@ -407,7 +409,7 @@ def _calendar_day(df: DataFrame, field: str):
     columns are read as text: ISO strings are parsed, anything else is invalid.
     """
     dtype = df.schema[field].dataType
-    col = F.col(field)
+    col = column(field)
     if isinstance(dtype, DateType):
         return col, F.lit(False)
     if isinstance(dtype, (TimestampType, TimestampNTZType)):
@@ -555,7 +557,7 @@ class EntropyAnalyzer:
         field = fields[1]
         counts = (
             df.where(~_missing(df, field))
-            .groupBy(field)
+            .groupBy(column(field))
             .agg(F.count(F.lit(1)).alias("__sumeh_cnt"))
         )
         c = F.col("__sumeh_cnt").cast("double")
@@ -606,15 +608,15 @@ class AggregationAnalyzer:
             raise KeyError(f"Field '{field}' not found")
 
         if check_type == "has_min":
-            return {"value": F.min(field)}
+            return {"value": F.min(column(field))}
         if check_type == "has_max":
-            return {"value": F.max(field)}
+            return {"value": F.max(column(field))}
         if check_type == "has_sum":
-            return {"value": F.sum(field)}
+            return {"value": F.sum(column(field))}
         if check_type == "has_mean":
-            return {"value": F.mean(field)}
+            return {"value": F.mean(column(field))}
         if check_type == "has_std":
-            return {"value": F.stddev(field)}
+            return {"value": F.stddev(column(field))}
         raise ValueError(f"Unknown aggregation: {check_type}")
 
     @staticmethod
@@ -655,4 +657,4 @@ class CardinalityAnalyzer(AggregationAnalyzer):
     def aggregates(df: DataFrame, rule: RuleDefinition) -> Dict[str, Column]:
         field = str(rule.field)
         _require_columns(df, field)
-        return {"value": F.countDistinct(field)}
+        return {"value": F.countDistinct(column(field))}

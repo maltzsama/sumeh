@@ -31,7 +31,17 @@ class DataProfiler:
             df_target: DataFrame object (Pandas, PySpark, Polars, Dask)
             engine_module: The specific engine module (e.g., sumeh.engines.pyspark)
             sample_size: Optional fraction (0.0-1.0) for sampling before profiling
+
+        Raises:
+            NotImplementedError: For a Ray Dataset.
         """
+        # The profile is made of table-level metrics, which Ray Data cannot run
+        if type(df_target).__module__.split(".")[0] == "ray":
+            raise NotImplementedError(
+                "Data profiling is not supported on Ray Data. If the data fits in "
+                "memory, profile ds.to_pandas() with the pandas engine."
+            )
+
         start_time = time.time()
 
         # 1. Apply sampling if requested

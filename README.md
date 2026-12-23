@@ -491,7 +491,7 @@ The behaviour every engine shares (NULL handling in value rules, regex search se
 
 ### Column names
 
-`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list. PySpark is more limited: it returns an `ERROR` for names that contain a dot.
+`field` is the exact name of one column, not a SQL expression, so names such as `a.b`, `a,b`, `order id` or `'q'` work as they are. Do not add quotes: the SQL engines quote the name when it needs it. For several columns, use a list.
 
 To check something that is not a plain column, such as a field inside a struct, write the condition in SQL with `satisfies`:
 
@@ -1071,6 +1071,9 @@ The SQL cases also apply to the column named in the `value` of `is_equal_than`. 
 | `sumeh ddl` without `--schema` | Tables were qualified with `public` | No schema qualifier | Pass `--schema public` |
 | Redirected output of `sumeh sql`, `ddl` and `validate` | Progress text was mixed into stdout; `ddl` had no `;` | Only the SQL or report is on stdout; `ddl` ends statements with `;` | Read progress from stderr |
 | `SQLGenerator` / `sumeh ddl` output | `AUTO_INCREMENT` and other clauses the engine rejects; a generation error returned untranspiled DDL | DDL adapted per dialect (see [DDL Generator](https://github.com/maltzsama/sumeh/blob/main/docs/sumeh/generators.md)); errors are raised | Review DDL you had edited by hand |
+| PySpark, column name with a dot (`a.b`) | `ERROR` | The rule runs on the column with that name | |
+| `message` of a failed rule on Dask (completeness, uniqueness) and Ray (`are_complete`) | Always a count of `0` | The real count | |
+| `DataProfiler.profile` on Ray Data | `TypeError`, although `ray` declared `profiling` | `NotImplementedError`, and `profiling` is `False` | Profile `ds.to_pandas()` with the pandas engine |
 | OpenMetadata export | Checks without an equivalent were exported as not-null tests | They are listed in `unsupported`, and test case names use the rule id | See [OpenMetadata Integration](#openmetadata-integration) |
 | Field names on PyFlink (also the column in `is_equal_than`) | Inserted as SQL, so `a.b` reached a nested field and you could add backticks yourself | One exact column name | Remove your backticks; for a nested field, validate a view that exposes it |
 | Comparison `value` on PyFlink naming a column or holding an expression | Evaluated as SQL | The rule is left out with a `UserWarning` | Use a number (`is_equal_than` compares two columns) |
