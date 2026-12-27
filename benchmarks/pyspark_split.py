@@ -59,51 +59,67 @@ def measure(sc, phases, name):
 
     sampler = threading.Thread(target=sample)
     sampler.start()
+    elapsed = None
     start = time.perf_counter()
     try:
         yield
-    finally:
         elapsed = time.perf_counter() - start
+    finally:
         done.set()
         sampler.join()
-    phases[name] = {
-        "seconds": elapsed,
-        "driver_heap_peak_bytes": max(peak, bean.getHeapMemoryUsage().getUsed()),
-        "jobs": 0,
-        "executor_heap_peak_bytes": {},
-    }
+        # A failing action may have lost the JVM. Keep its original error.
+        if elapsed is not None:
+            phases[name] = {
+                "seconds": elapsed,
+                "driver_heap_peak_bytes": max(
+                    peak, bean.getHeapMemoryUsage().getUsed()
+                ),
+                "jobs": 0,
+                "executor_heap_peak_bytes": {},
+            }
 
 
-def add_stage_metrics(log_dir, phases, output):
-    """Read Spark's per-stage peaks after the driver has closed the event log."""
-    stages = {}
-    plans = {}
+def spark_events(log_dir):
+    """Stream the closed event log, skipping Spark's hidden checksum files."""
     for path in log_dir.iterdir():
         if path.name.startswith(".") or not path.is_file():
             continue
         with path.open(encoding="utf-8") as log:
-            for line in log:
-                event = json.loads(line)
-                if event["Event"].endswith(".SparkListenerSQLExecutionStart"):
-                    plans[str(event["executionId"])] = event["physicalPlanDescription"]
-                elif event["Event"] == "SparkListenerJobStart":
-                    name = event["Properties"].get("spark.jobGroup.id")
-                    execution = event["Properties"].get("spark.sql.execution.id")
-                    if name == "validate" and execution in plans:
-                        (output / f"validate-{execution}.txt").write_text(
-                            plans.pop(execution), encoding="utf-8"
-                        )
-                    if name in phases:
-                        phases[name]["jobs"] += 1
-                        for stage in event["Stage IDs"]:
-                            stages.setdefault(stage, name)
-                elif event["Event"] == "SparkListenerStageExecutorMetrics":
-                    name = stages.get(event["Stage ID"])
-                    heap = event["Executor Metrics"].get("JVMHeapMemory", 0)
-                    if name and heap:
-                        peaks = phases[name]["executor_heap_peak_bytes"]
-                        key = event["Executor ID"]
-                        peaks[key] = max(peaks.get(key, 0), heap)
+            yield from map(json.loads, log)
+
+
+def record_peak(event, stages, phases):
+    name = stages.get(event["Stage ID"])
+    heap = event["Executor Metrics"].get("JVMHeapMemory", 0)
+    if name and heap:
+        peaks = phases[name]["executor_heap_peak_bytes"]
+        key = event["Executor ID"]
+        peaks[key] = max(peaks.get(key, 0), heap)
+
+
+def add_stage_metrics(log_dir, phases, output):
+    """Match each stage to the first job group that used it."""
+    stages = {}
+    plans = {}
+    for event in spark_events(log_dir):
+        kind = event["Event"]
+        if kind.endswith(".SparkListenerSQLExecutionStart"):
+            plans[str(event["executionId"])] = event["physicalPlanDescription"]
+        elif kind == "SparkListenerStageExecutorMetrics":
+            record_peak(event, stages, phases)
+        elif kind == "SparkListenerJobStart":
+            properties = event["Properties"] or {}
+            name = properties.get("spark.jobGroup.id")
+            if name not in phases:
+                continue
+            execution = properties.get("spark.sql.execution.id")
+            if name == "validate" and execution in plans:
+                (output / f"validate-{execution}.txt").write_text(
+                    plans.pop(execution), encoding="utf-8"
+                )
+            phases[name]["jobs"] += 1
+            for stage in event["Stage IDs"]:
+                stages.setdefault(stage, name)
 
 
 def benchmark(spark, args):
@@ -133,9 +149,11 @@ def benchmark(spark, args):
         raise RuntimeError(f"Unexpected split: {good_rows=}, {bad_rows=}, {errors=}")
 
     for name, frame in [("good", good_counts), ("bad", bad_counts)]:
-        with (args.output / f"{name}.txt").open("w", encoding="utf-8") as plan:
-            with redirect_stdout(plan):
-                frame.explain(mode="cost")
+        with (
+            (args.output / f"{name}.txt").open("w", encoding="utf-8") as plan,
+            redirect_stdout(plan),
+        ):
+            frame.explain(mode="cost")
 
     return {
         "sumeh": version("sumeh"),
